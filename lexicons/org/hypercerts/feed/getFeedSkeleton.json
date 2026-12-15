@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "Builds an ordered feed skeleton from current indexed records for the registered feed and parameters selected in the request. Each item is the AT-URI of the item's own record and nothing else. Authentication is optional. When supplied, the AT Protocol service-auth issuer is the viewer and may omit params.viewerDid; anonymous requests must provide it. The caller hydrates returned AT-URIs separately.",
+      "description": "Builds an ordered feed for the registered feed and parameters selected in the request, without views: each entry carries its kind, actor, subject, context, times and counts as DIDs and AT-URIs. Authentication is optional. When supplied, the AT Protocol service-auth issuer is the viewer and may omit params.viewerDid; anonymous requests must provide it. The caller fills in names and pictures itself.",
       "errors": [
         {
           "name": "InvalidRequest",
