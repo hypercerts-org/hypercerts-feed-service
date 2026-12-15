@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "Builds an ordered feed for the registered feed and parameters selected in the request. Each item carries its own record, kind, actor and sort time, and optionally its subject, context, counts and card content, depending on the feed. Authentication is optional. When supplied, the AT Protocol service-auth issuer is the viewer and may omit params.viewerDid; anonymous requests must provide it.",
+      "description": "Builds an ordered feed for the registered feed and parameters selected in the request. Each item carries its own record, kind, actor and sort time, and optionally its subject, context, counts and content as a basic or full view, chosen per kind by the feed. Every account the page names appears once in actors. Authentication is optional. When supplied, the AT Protocol service-auth issuer is the viewer and may omit params.viewerDid; anonymous requests must provide it.",
       "errors": [
         {
           "name": "InvalidRequest",
@@ -66,7 +66,7 @@
         "schema": {
           "description": "Returns ordered feed items and an optional cursor for the next page.",
           "type": "object",
-          "required": ["feed"],
+          "required": ["feed", "actors"],
           "properties": {
             "feed": {
               "type": "array",
@@ -79,6 +79,14 @@
               "type": "string",
               "maxLength": 4096,
               "description": "Cursor for the next page. Omitted when no later page is known."
+            },
+            "actors": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "org.hypercerts.feed.defs#actorViewBasic"
+              },
+              "description": "The basic view of every account the page names, once each, in no particular order. Rows refer to them by DID."
             }
           }
         }
