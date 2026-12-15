@@ -263,10 +263,10 @@
             "#accountRef",
             "#recordRef",
             "#externalParty",
-            "org.hypercerts.claim.defs#activityViewBasic",
-            "org.hypercerts.defs#collectionViewBasic",
-            "org.hypercerts.context.defs#attachmentViewBasic",
-            "app.certified.badge.defs#definitionViewBasic"
+            "#activityViewBasic",
+            "#collectionViewBasic",
+            "#updateViewBasic",
+            "#badgeDefinitionViewBasic"
           ],
           "description": "What the item is about: the followed account, the reposted post, the endorsed account, the project a funding receipt is for. A recordRef when the feed does not fill it in; otherwise the record's basic view. Absent for kinds without one subject."
         },
@@ -277,10 +277,10 @@
             "#accountRef",
             "#recordRef",
             "#externalParty",
-            "org.hypercerts.claim.defs#activityViewBasic",
-            "org.hypercerts.defs#collectionViewBasic",
-            "org.hypercerts.context.defs#attachmentViewBasic",
-            "app.certified.badge.defs#definitionViewBasic"
+            "#activityViewBasic",
+            "#collectionViewBasic",
+            "#updateViewBasic",
+            "#badgeDefinitionViewBasic"
           ],
           "description": "The thing the subject belongs to, at most one level up. In \"A posted an update on Activity X\" the update is the item, and Activity X is the context. Absent when there is none."
         },
@@ -313,17 +313,17 @@
           "type": "union",
           "closed": false,
           "refs": [
-            "org.hypercerts.claim.defs#activityViewBasic",
-            "org.hypercerts.defs#collectionViewBasic",
-            "org.hypercerts.context.defs#attachmentViewBasic",
-            "app.certified.badge.defs#definitionViewBasic",
+            "#activityViewBasic",
+            "#collectionViewBasic",
+            "#updateViewBasic",
+            "#badgeDefinitionViewBasic",
             "#activityView",
             "#collectionView",
             "#evaluationView",
             "#measurementView",
             "#updateView"
           ],
-          "description": "The item's own record, as the view the feed chose for this kind: a basic view for one-line rows, or a full card view. Clients narrow by $type. The card views here will move to the shared full views in @hypercerts-org/lexicon once those exist."
+          "description": "The item's own record, as the view the feed chose for this kind: a basic view for one-line rows, or a full card view. Clients narrow by $type. The card views here will move to shared full views once the API and this service agree on them."
         }
       }
     },
@@ -426,10 +426,10 @@
             "#accountRef",
             "#recordRef",
             "#externalParty",
-            "org.hypercerts.claim.defs#activityViewBasic",
-            "org.hypercerts.defs#collectionViewBasic",
-            "org.hypercerts.context.defs#attachmentViewBasic",
-            "app.certified.badge.defs#definitionViewBasic"
+            "#activityViewBasic",
+            "#collectionViewBasic",
+            "#updateViewBasic",
+            "#badgeDefinitionViewBasic"
           ],
           "description": "What the grouped items share, when they share one, such as the followed project."
         },
@@ -619,6 +619,175 @@
           "type": "string",
           "format": "at-uri",
           "description": "AT-URI of the repost record."
+        }
+      }
+    },
+    "actorViewBasic": {
+      "type": "object",
+      "required": ["did"],
+      "description": "An account, for one-line rows and lists. A basic view is a small, read-only reference for lists and one-line rows: enough to name, picture and link the thing. It never carries the full record. Clients must ignore fields they do not know.",
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did",
+          "description": "The account's DID."
+        },
+        "handle": {
+          "type": "string",
+          "format": "handle",
+          "description": "The account's current verified handle. Omitted when the handle does not resolve back to the DID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 640,
+          "maxGraphemes": 64,
+          "description": "From the Certified profile, or the organization's legal name when the account is an organization without a profile display name."
+        },
+        "avatar": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL of the avatar or organization logo, loadable directly by clients."
+        },
+        "isOrganization": {
+          "type": "boolean",
+          "description": "True when the account has an app.certified.actor.organization record. Omitted when the service does not know; clients must not read a missing value as false."
+        }
+      }
+    },
+    "activityViewBasic": {
+      "type": "object",
+      "required": ["uri", "title"],
+      "description": "An activity (project), for one-line rows and small cards. A basic view is a small, read-only reference for lists and one-line rows: enough to name, picture and link the thing. It never carries the full record. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the record this view describes."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the record version the view was built from."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "The record's title, unchanged."
+        },
+        "shortDescription": {
+          "type": "string",
+          "maxLength": 3000,
+          "maxGraphemes": 300,
+          "description": "The record's shortDescription, unchanged."
+        },
+        "image": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL of the activity's image, loadable directly by clients."
+        }
+      }
+    },
+    "collectionViewBasic": {
+      "type": "object",
+      "required": ["uri", "title"],
+      "description": "A collection (including a project), for one-line rows and small cards. A basic view is a small, read-only reference for lists and one-line rows: enough to name, picture and link the thing. It never carries the full record. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the record this view describes."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the record version the view was built from."
+        },
+        "collectionType": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "The record's type, unchanged."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 800,
+          "maxGraphemes": 80,
+          "description": "The record's title, unchanged."
+        },
+        "shortDescription": {
+          "type": "string",
+          "maxLength": 3000,
+          "maxGraphemes": 300,
+          "description": "The record's shortDescription, unchanged."
+        },
+        "avatar": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL of the collection's avatar, loadable directly by clients."
+        }
+      }
+    },
+    "updateViewBasic": {
+      "type": "object",
+      "required": ["uri"],
+      "description": "An update (attachment record). A basic view is a small, read-only reference for lists and one-line rows: enough to name, picture and link the thing. It never carries the full record. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the record this view describes."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the record version the view was built from."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "The record's title, unchanged."
+        },
+        "shortDescription": {
+          "type": "string",
+          "maxLength": 3000,
+          "maxGraphemes": 300,
+          "description": "The record's shortDescription, unchanged."
+        },
+        "image": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL of the first image in the attachment's content, loadable directly by clients."
+        }
+      }
+    },
+    "badgeDefinitionViewBasic": {
+      "type": "object",
+      "required": ["uri", "title"],
+      "description": "A badge definition, for rows such as \"Ma Earth awarded the project the badge Ma Earth Round 3\". A basic view is a small, read-only reference for lists and one-line rows: enough to name, picture and link the thing. It never carries the full record. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the record this view describes."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the record version the view was built from."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "The record's title, unchanged."
+        },
+        "badgeType": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "The record's badgeType, unchanged."
+        },
+        "icon": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL of the badge icon, loadable directly by clients."
         }
       }
     }

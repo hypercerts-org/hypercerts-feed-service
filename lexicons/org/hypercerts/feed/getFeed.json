@@ -88,7 +88,7 @@
               "type": "array",
               "items": {
                 "type": "ref",
-                "ref": "app.certified.actor.defs#actorViewBasic"
+                "ref": "org.hypercerts.feed.defs#actorViewBasic"
               },
               "description": "The basic view of every account the page names, once each, in no particular order. Rows refer to them by DID."
             }
