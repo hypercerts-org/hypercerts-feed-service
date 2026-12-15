@@ -1,5 +1,5 @@
 ---
-'@hypercerts/hypercerts-feed-service': major
+'@hypercerts/hypercerts-feed-service': minor
 ---
 
 - Breaking: `itemView.author` is replaced by `actor`, which each kind defines: an `accountRef`, a `recordRef` or an `externalParty` (wallet or named donor). The record's writer is the authority of `uri`.
