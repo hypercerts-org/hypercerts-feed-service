@@ -139,37 +139,6 @@
         }
       }
     },
-    "recordView": {
-      "type": "object",
-      "required": ["uri"],
-      "description": "A reference to a record. It resembles com.atproto.repo.strongRef, but cid is optional because some source records, such as a project follow's subject, carry no CID. The record is not fetched. When counts are present they count this uri. Clients must ignore fields they do not know.",
-      "properties": {
-        "uri": {
-          "type": "string",
-          "format": "at-uri"
-        },
-        "cid": {
-          "type": "string",
-          "format": "cid",
-          "description": "CID of the referenced record version, when the source record names one."
-        },
-        "likeCount": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Number of distinct accounts with a current like of this uri. A current count at response time, not a snapshot. Set only where the feed documents it."
-        },
-        "repostCount": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Number of distinct accounts with a current repost of this uri. Same rules as likeCount."
-        },
-        "replyCount": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Number of current direct replies to this uri: comment attachments listing it in subjects. Every comment record counts, not distinct authors, and replies to replies are excluded. Same rules as likeCount."
-        }
-      }
-    },
     "activityView": {
       "type": "object",
       "required": ["title"],
@@ -248,7 +217,7 @@
           "description": "Every record the measurement is about, in the record's order. Each entry is the record's strong reference (uri and cid); the records are not fetched.",
           "items": {
             "type": "ref",
-            "ref": "#recordView"
+            "ref": "#recordRef"
           }
         }
       },
@@ -273,7 +242,7 @@
           "description": "Every record the update is about, in the record's order. Each entry is the record's strong reference (uri and cid); the records are not fetched.",
           "items": {
             "type": "ref",
-            "ref": "#recordView"
+            "ref": "#recordRef"
           }
         }
       },
@@ -281,23 +250,18 @@
     },
     "itemView": {
       "type": "object",
-      "required": ["uri", "author", "kind", "sortAt"],
-      "description": "One record selected for the feed, flat: the record's own identity, author, kind and feed time, what it points at, and optional counts and card content. Each fact appears once. Required fields are only the ones every feed sets. The object is open: clients must ignore fields they do not know, and both unions are open, so clients must tolerate $type values they do not know.",
+      "required": ["uri", "kind", "actor", "sortAt"],
+      "description": "One record selected for the feed, flat. Each fact appears once. The object and its unions are open: clients must ignore fields and tolerate $type values they do not know.",
       "properties": {
         "uri": {
           "type": "string",
           "format": "at-uri",
-          "description": "AT-URI of the item's own record. Its authority is author.did."
+          "description": "AT-URI of the item's own record. Its authority is the account that wrote the record."
         },
         "cid": {
           "type": "string",
           "format": "cid",
           "description": "CID of the item's own record version. This service sets it for every kind."
-        },
-        "author": {
-          "type": "ref",
-          "ref": "#actorView",
-          "description": "The account that wrote the item's own record: the poster, follower, reposter, evaluator and so on. Not the account the record points at; that is subject."
         },
         "kind": {
           "type": "string",
@@ -312,9 +276,29 @@
             "update",
             "repost",
             "project-follow",
-            "account-follow"
+            "account-follow",
+            "funding",
+            "badge-award"
           ],
           "description": "What the item is, as this service classifies the record. Kebab-case. Each feed uses its own subset: the Hypercerts feed cert, collection, project-with-cert, evaluation, measurement, endorsement and update; the MaEarth feed update, repost, project-follow and account-follow. Clients must tolerate values they do not know."
+        },
+        "actor": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#actorView", "#recordRef", "#externalParty"],
+          "description": "Who the row says did it. Each kind defines this: for most kinds it is the account that wrote the record (the poster, follower, reposter, evaluator); for funding it is the donor or recipient named in the receipt, which can be a record or an externalParty. The account that wrote the record is always the authority of uri."
+        },
+        "subject": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#actorView", "#recordRef", "#externalParty"],
+          "description": "What the item is about: the followed account, the reposted post, the endorsed account, the project a funding receipt is for. A recordRef or actorView, not fetched unless the feed documents it. Absent for kinds without one subject."
+        },
+        "context": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#actorView", "#recordRef", "#externalParty"],
+          "description": "The thing the subject belongs to, at most one level up. In \"A posted an update on Activity X\" the update is the item, and Activity X is the context. Absent when there is none."
         },
         "sortAt": {
           "type": "string",
@@ -326,26 +310,20 @@
           "format": "datetime",
           "description": "The item record's own createdAt, returned exactly as the record wrote it (not reformatted or converted to UTC). Omitted when the record has no createdAt or its value is unusable; there is no substitute. It is not the sort time (see sortAt)."
         },
-        "subject": {
-          "type": "union",
-          "closed": false,
-          "refs": ["#recordView", "#actorView"],
-          "description": "What the item's record points at, mirroring that record's own single subject field: a recordView for a repost, a project follow and an evaluation, an actorView for an account follow and an endorsement. Absent for records without a single subject field (cert, collection, project-with-cert, measurement and update, whose lists live in content, and MaEarth updates). The referenced record or account is not fetched, except that the Hypercerts feed hydrates an endorsed account's actorView."
-        },
         "likeCount": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of distinct accounts with a current like of the item's own uri. Set, possibly 0, only on MaEarth update items. A repost item carries its original post's counts on subject instead. A current count at response time, not a snapshot."
+          "description": "Number of distinct accounts with a current like of this uri. A current count at response time, not a snapshot. Set only where the feed documents it."
         },
         "repostCount": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of distinct accounts with a current repost of the item's own uri. Same rules as likeCount."
+          "description": "Number of distinct accounts with a current repost of this uri. Same rules as likeCount."
         },
         "replyCount": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of current direct replies to the item's own uri: comment attachments listing it in subjects. Every comment record counts, not distinct authors, and replies to replies are excluded. Same rules as likeCount."
+          "description": "Number of current direct replies to this uri: comment attachments listing it in subjects. Every comment record counts, not distinct authors, and replies to replies are excluded. Same rules as likeCount."
         },
         "content": {
           "type": "union",
@@ -357,7 +335,55 @@
             "#measurementView",
             "#updateView"
           ],
-          "description": "Hypercerts card fields for the item's record: set by the Hypercerts feed for every kind except endorsement, never by the MaEarth feed."
+          "description": "Card fields for the item's record. Clients narrow by $type."
+        }
+      }
+    },
+    "recordRef": {
+      "type": "object",
+      "required": ["uri"],
+      "description": "A reference to a record, not fetched. It resembles com.atproto.repo.strongRef, but cid is optional because some source records, such as a project follow's subject, carry no CID. When counts are present they count this uri. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri"
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the referenced record version, when the source record names one."
+        },
+        "likeCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of distinct accounts with a current like of this uri. A current count at response time, not a snapshot. Set only where the feed documents it."
+        },
+        "repostCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of distinct accounts with a current repost of this uri. Same rules as likeCount."
+        },
+        "replyCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of current direct replies to this uri: comment attachments listing it in subjects. Every comment record counts, not distinct authors, and replies to replies are excluded. Same rules as likeCount."
+        }
+      }
+    },
+    "externalParty": {
+      "type": "object",
+      "description": "A party with no account or record: a wallet address, or a donor named only in text, as in a funding receipt's from or to. Anonymous donors have neither field.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 640,
+          "maxGraphemes": 64,
+          "description": "The name as the source record gives it."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "A wallet address or other payment identifier, as the source record gives it."
         }
       }
     }
