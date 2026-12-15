@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "Builds an ordered feed of flat item views from current indexed records for the registered feed and parameters selected in the request. Each item identifies its own record (uri, cid), its author, its kind and the time it is ordered by, and may carry the record's subject, engagement counts and card content, depending on the feed. The Hypercerts feed hydrates authors and card content; the experimental MaEarth feed returns merge metadata and counts only. Authentication is optional. When supplied, the AT Protocol service-auth issuer is the viewer and may omit params.viewerDid; anonymous requests must provide it.",
+      "description": "Builds an ordered feed for the registered feed and parameters selected in the request. Each entry is an item (its own record, kind, actor, sort time, and optionally its subject, context, counts and content as a basic or full view, chosen per kind by the feed) or a group of items of one kind. Every account the page names appears once in actors. Authentication is optional. When supplied, the AT Protocol service-auth issuer is the viewer and may omit params.viewerDid; anonymous requests must provide it.",
       "errors": [
         {
           "name": "InvalidRequest",
@@ -51,7 +51,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100,
-              "description": "Maximum number of feed items to return. The selected feed determines the default and may enforce a lower maximum."
+              "description": "Maximum number of entries to return. A group counts as one entry, however many items it holds. The selected feed determines the default and may enforce a lower maximum."
             },
             "cursor": {
               "type": "string",
@@ -66,19 +66,31 @@
         "schema": {
           "description": "Returns ordered feed items and an optional cursor for the next page.",
           "type": "object",
-          "required": ["feed"],
+          "required": ["feed", "actors"],
           "properties": {
             "feed": {
               "type": "array",
               "items": {
-                "type": "ref",
-                "ref": "org.hypercerts.feed.defs#itemView"
+                "type": "union",
+                "closed": false,
+                "refs": [
+                  "org.hypercerts.feed.defs#itemView",
+                  "org.hypercerts.feed.defs#groupView"
+                ]
               }
             },
             "cursor": {
               "type": "string",
               "maxLength": 4096,
               "description": "Cursor for the next page. Omitted when no later page is known."
+            },
+            "actors": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "app.certified.actor.defs#actorViewBasic"
+              },
+              "description": "The basic view of every account the page names, once each, in no particular order. Rows refer to them by DID."
             }
           }
         }
