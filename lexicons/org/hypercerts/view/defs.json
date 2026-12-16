@@ -283,6 +283,117 @@
           "description": "Organization quality policy, where the feed supports it."
         }
       }
+    },
+    "groupView": {
+      "type": "object",
+      "required": [
+        "kind",
+        "count",
+        "sampleOf",
+        "sample",
+        "from",
+        "to",
+        "sortAt"
+      ],
+      "description": "Several items of the same kind shown as one row, such as \"A, B, C and 19 others followed Paran Women Project\". The feed's config chooses which kinds it groups and by what key: a UTC time bucket (a day by default) plus optional fields such as the subject. A page never splits a group, and a group counts as one entry toward limit. Assumes nothing about any one kind.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "maxLength": 64,
+          "knownValues": [
+            "cert",
+            "collection",
+            "project-with-cert",
+            "evaluation",
+            "measurement",
+            "endorsement",
+            "update",
+            "repost",
+            "project-follow",
+            "account-follow"
+          ],
+          "description": "The kind of the grouped items."
+        },
+        "subject": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#accountRef", "#recordRef", "#externalParty"],
+          "description": "What the grouped items share, when they share one, such as the followed project."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of grouped items."
+        },
+        "distinctCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of distinct parties behind the items, when it differs in meaning from count. Unknown or anonymous parties are counted in count but not named."
+        },
+        "sampleOf": {
+          "type": "string",
+          "maxLength": 32,
+          "knownValues": ["actor", "subject"],
+          "description": "Whether sample lists the items' actors (\"A, B and C followed P\") or their subjects (\"A followed B, C and D\")."
+        },
+        "sample": {
+          "type": "array",
+          "maxLength": 10,
+          "items": {
+            "type": "union",
+            "closed": false,
+            "refs": ["#accountRef", "#recordRef", "#externalParty"]
+          },
+          "description": "The first few actors or subjects of the grouped items, newest first."
+        },
+        "from": {
+          "type": "string",
+          "format": "datetime",
+          "description": "sortAt of the oldest grouped item."
+        },
+        "to": {
+          "type": "string",
+          "format": "datetime",
+          "description": "sortAt of the newest grouped item."
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "Where the group sits in the feed: equal to to."
+        },
+        "aggregates": {
+          "type": "array",
+          "maxLength": 16,
+          "items": {
+            "type": "ref",
+            "ref": "#aggregate"
+          },
+          "description": "Values the feed's config computes over the items, such as one total per currency."
+        }
+      }
+    },
+    "aggregate": {
+      "type": "object",
+      "required": ["name", "value"],
+      "description": "One computed value over a group's items.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 64,
+          "knownValues": ["total"],
+          "description": "What the value is."
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "The value as a decimal string, so amounts keep their precision."
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "The unit, such as a currency code. Values with different units are never summed together."
+        }
+      }
     }
   }
 }

@@ -44,7 +44,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100,
-              "description": "Maximum number of entries to return. The selected feed determines the default and may enforce a lower maximum."
+              "description": "Maximum number of entries to return. A group counts as one entry, however many items it holds. The selected feed determines the default and may enforce a lower maximum."
             },
             "cursor": {
               "type": "string",
@@ -76,7 +76,10 @@
               "items": {
                 "type": "union",
                 "closed": false,
-                "refs": ["org.hypercerts.view.defs#itemView"]
+                "refs": [
+                  "org.hypercerts.view.defs#itemView",
+                  "org.hypercerts.view.defs#groupView"
+                ]
               }
             },
             "actors": {
