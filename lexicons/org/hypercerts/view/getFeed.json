@@ -1,0 +1,109 @@
+{
+  "lexicon": 1,
+  "id": "org.hypercerts.view.getFeed",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Builds an ordered feed for the registered feed and parameters selected in the request. Each entry is an item: its own record, kind, actor, sort time, and optionally its subject, context and counts, as DIDs and AT-URIs. Accounts appear as accountRef and records as recordRef; their display views are in the response's actors and records lists. Counts appear only when requested with include. Viewer-scoped feeds require verified service authentication.",
+      "errors": [
+        {
+          "name": "InvalidRequest",
+          "description": "The request or the selected feed's parameters are malformed or semantically invalid."
+        },
+        {
+          "name": "UnsupportedFeed",
+          "description": "The requested feed identifier is not registered by this service."
+        },
+        {
+          "name": "InvalidCursor",
+          "description": "The cursor is invalid or incompatible with the selected feed."
+        },
+        {
+          "name": "InternalError",
+          "description": "The service encountered an internal error."
+        }
+      ],
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["feedId"],
+          "properties": {
+            "feedId": {
+              "type": "string",
+              "maxLength": 512,
+              "knownValues": ["hypercerts", "maearth"],
+              "description": "Identifier of the feed algorithm to execute."
+            },
+            "params": {
+              "type": "ref",
+              "ref": "org.hypercerts.view.defs#feedParams",
+              "description": "Filters for the selected feed. Each feed validates which fields and kind values it supports."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Maximum number of entries to return. The selected feed determines the default and may enforce a lower maximum."
+            },
+            "cursor": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "Opaque cursor returned by a previous request for this feed."
+            },
+            "include": {
+              "type": "array",
+              "maxLength": 8,
+              "items": {
+                "type": "string",
+                "maxLength": 32,
+                "knownValues": ["counts"]
+              },
+              "description": "Optional extras to include. Counts are omitted unless 'counts' is requested."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "description": "Returns ordered feed items, the display views for accounts and records the page names, and an optional cursor for the next page.",
+          "type": "object",
+          "required": ["feed", "actors", "records"],
+          "properties": {
+            "feed": {
+              "type": "array",
+              "items": {
+                "type": "union",
+                "closed": false,
+                "refs": ["org.hypercerts.view.defs#itemView"]
+              }
+            },
+            "actors": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "org.hypercerts.view.defs#actorViewBasic"
+              },
+              "description": "The basic view of every account the page names, once each, in no particular order. Rows refer to them by DID."
+            },
+            "records": {
+              "type": "array",
+              "items": {
+                "type": "union",
+                "closed": false,
+                "refs": ["org.hypercerts.view.defs#recordViewBasic"]
+              },
+              "description": "The display view of every record the page names, once each by URI, as a basic view or a typed full view chosen by the feed. The union is open: clients must tolerate unknown $type values."
+            },
+            "cursor": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "Cursor for the next page. Omitted when no later page is known."
+            }
+          }
+        }
+      }
+    }
+  }
+}
