@@ -1,0 +1,92 @@
+{
+  "lexicon": 1,
+  "id": "org.hypercerts.view.getFeedSkeleton",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Builds an ordered feed without display views: each entry carries its own record, kind, actor, subject, context and times as DIDs and AT-URIs. Counts appear only when requested with include. The caller fills in names and pictures itself. Viewer-scoped feeds require verified service authentication.",
+      "errors": [
+        {
+          "name": "InvalidRequest",
+          "description": "The request or the selected feed's parameters are malformed or semantically invalid."
+        },
+        {
+          "name": "UnsupportedFeed",
+          "description": "The requested feed identifier is not registered by this service."
+        },
+        {
+          "name": "InvalidCursor",
+          "description": "The cursor is invalid or incompatible with the selected feed."
+        },
+        {
+          "name": "InternalError",
+          "description": "The service encountered an internal error."
+        }
+      ],
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["feedId"],
+          "properties": {
+            "feedId": {
+              "type": "string",
+              "maxLength": 512,
+              "knownValues": ["hypercerts", "maearth"],
+              "description": "Identifier of the feed algorithm to execute."
+            },
+            "params": {
+              "type": "ref",
+              "ref": "org.hypercerts.view.defs#feedParams",
+              "description": "Filters for the selected feed. Each feed validates which fields and kind values it supports."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Maximum number of entries to return. The selected feed determines the default and may enforce a lower maximum."
+            },
+            "cursor": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "Opaque cursor returned by a previous request for this feed."
+            },
+            "include": {
+              "type": "array",
+              "maxLength": 8,
+              "items": {
+                "type": "string",
+                "maxLength": 32,
+                "knownValues": ["counts"]
+              },
+              "description": "Optional extras to include. Counts are omitted unless 'counts' is requested."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "description": "Returns ordered feed items without display views and an optional cursor for the next page.",
+          "type": "object",
+          "required": ["feed"],
+          "properties": {
+            "feed": {
+              "type": "array",
+              "items": {
+                "type": "union",
+                "closed": false,
+                "refs": ["org.hypercerts.view.defs#itemView"]
+              }
+            },
+            "cursor": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "Cursor for the next page. Omitted when no later page is known."
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,288 @@
+{
+  "lexicon": 1,
+  "id": "org.hypercerts.view.defs",
+  "description": "Shared wire definitions for Hypercerts view procedures.",
+  "defs": {
+    "organizationQualityPolicy": {
+      "type": "object",
+      "required": ["allowed", "includeUnrated"],
+      "description": "Controls which known organizations qualify before event pagination.",
+      "properties": {
+        "allowed": {
+          "type": "array",
+          "maxLength": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 32,
+            "knownValues": ["high-quality", "standard", "draft", "likely-test"]
+          },
+          "description": "Organization quality values allowed into the feed."
+        },
+        "includeUnrated": {
+          "type": "boolean",
+          "description": "Whether known organizations without an active trusted quality label qualify."
+        }
+      }
+    },
+    "accountRef": {
+      "type": "object",
+      "required": ["did"],
+      "description": "An account, by DID only. In getFeed the account's basic view is in the response's actors list, once per page, so rows that name the same account do not repeat it.",
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did",
+          "description": "The account's DID."
+        }
+      }
+    },
+    "recordRef": {
+      "type": "object",
+      "required": ["uri"],
+      "description": "A reference to a record, not fetched. It resembles com.atproto.repo.strongRef, but cid is optional because some source records, such as a project follow's subject, carry no CID. When counts are present they count this uri. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri"
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the referenced record version, when the source record names one."
+        },
+        "likeCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of distinct accounts with a current like of this uri. A current count at response time, not a snapshot. Set only when counts are requested and the feed documents it."
+        },
+        "repostCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of distinct accounts with a current repost of this uri. Same rules as likeCount."
+        },
+        "replyCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of current direct replies to this uri: comment attachments listing it in subjects. Every comment record counts, not distinct authors, and replies to replies are excluded. Same rules as likeCount."
+        }
+      }
+    },
+    "externalParty": {
+      "type": "object",
+      "description": "A party with no account or record: a wallet address, or a donor named only in text, as in a funding receipt's from or to. Anonymous donors have neither field.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 640,
+          "maxGraphemes": 64,
+          "description": "The name as the source record gives it."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "A wallet address or other payment identifier, as the source record gives it."
+        }
+      }
+    },
+    "actorViewBasic": {
+      "type": "object",
+      "required": ["did"],
+      "description": "An account, for one-line rows and lists. A basic view is a small, read-only reference for lists and one-line rows: enough to name, picture and link the thing. It never carries the full record. Clients must ignore fields they do not know.",
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did",
+          "description": "The account's DID."
+        },
+        "handle": {
+          "type": "string",
+          "format": "handle",
+          "description": "The account's current verified handle. Omitted when the handle does not resolve back to the DID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 640,
+          "maxGraphemes": 64,
+          "description": "From the Certified profile, or the organization's legal name when the account is an organization without a profile display name."
+        },
+        "avatar": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL of the avatar or organization logo, loadable directly by clients."
+        },
+        "isOrganization": {
+          "type": "boolean",
+          "description": "True when the account has an app.certified.actor.organization record. Omitted when the service does not know; clients must not read a missing value as false."
+        }
+      }
+    },
+    "recordViewBasic": {
+      "type": "object",
+      "required": ["uri"],
+      "description": "A small, read-only display view of any record: enough to name, picture and link it in a list or one-line row. It never carries the full record. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the record this view describes."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the record version the view was built from."
+        },
+        "subtype": {
+          "type": "string",
+          "maxLength": 64,
+          "knownValues": [
+            "activity",
+            "collection",
+            "update",
+            "evaluation",
+            "measurement"
+          ],
+          "description": "The record family this view was built from. Open: clients must tolerate values they do not know."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 800,
+          "maxGraphemes": 80,
+          "description": "The record's title or display name, when it has one."
+        },
+        "shortDescription": {
+          "type": "string",
+          "maxLength": 5000,
+          "maxGraphemes": 500,
+          "description": "A short summary suitable for a list or one-line row, when the record has one."
+        },
+        "image": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL of the record's image, avatar or icon, loadable directly by clients. Omitted when there is none."
+        }
+      }
+    },
+    "itemView": {
+      "type": "object",
+      "required": ["uri", "kind", "actor", "sortAt"],
+      "description": "One record selected for the feed, flat. Each fact appears once. Accounts and records referenced by the row appear in the response's actors and records lists. The object and its unions are open: clients must ignore fields and tolerate $type values they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the item's own record. Its authority is the account that wrote the record."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the item's own record version. This service sets it for every kind."
+        },
+        "kind": {
+          "type": "string",
+          "maxLength": 64,
+          "knownValues": [
+            "cert",
+            "collection",
+            "project-with-cert",
+            "evaluation",
+            "measurement",
+            "endorsement",
+            "update",
+            "repost",
+            "project-follow",
+            "account-follow"
+          ],
+          "description": "What the item is, as this service classifies the record. Kebab-case. Each feed uses its own subset: the Hypercerts feed cert, collection, project-with-cert, evaluation, measurement, endorsement and update; the MaEarth feed update, repost, project-follow and account-follow. Clients must tolerate values they do not know."
+        },
+        "actor": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#accountRef", "#recordRef", "#externalParty"],
+          "description": "Who the row says did it. Each kind defines this: for most kinds it is the account that wrote the record (the poster, follower, reposter, evaluator); for funding it is the donor or recipient named in the receipt, which can be a record or an externalParty. The account that wrote the record is always the authority of uri."
+        },
+        "subject": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#accountRef", "#recordRef", "#externalParty"],
+          "description": "What the item is about: the followed account, the reposted post, the endorsed account, the project a funding receipt is for. Absent for kinds without one subject."
+        },
+        "context": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#accountRef", "#recordRef", "#externalParty"],
+          "description": "The thing the subject belongs to, at most one level up. In \"A posted an update on Activity X\" the update is the item, and Activity X is the context. Absent when there is none."
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "The time the feed is ordered by, in UTC, and the value the page cursor encodes. It is the record's own createdAt when that is usable and otherwise the time the record was indexed, so it can differ from createdAt. Items are ordered by sortAt descending, then uri descending."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "The item record's own createdAt, returned exactly as the record wrote it (not reformatted or converted to UTC). Omitted when the record has no createdAt or its value is unusable; there is no substitute. It is not the sort time (see sortAt)."
+        },
+        "likeCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of distinct accounts with a current like of this uri. A current count at response time, not a snapshot. Set only when counts are requested and the feed documents it."
+        },
+        "repostCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of distinct accounts with a current repost of this uri. Same rules as likeCount."
+        },
+        "replyCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of current direct replies to this uri: comment attachments listing it in subjects. Every comment record counts, not distinct authors, and replies to replies are excluded. Same rules as likeCount."
+        }
+      }
+    },
+    "feedParams": {
+      "type": "object",
+      "description": "Filters accepted by feed views. Each feed validates which fields and kind values it supports; unsupported fields return InvalidRequest. Viewer identity comes only from verified service authentication.",
+      "properties": {
+        "actorDid": {
+          "type": "string",
+          "format": "did",
+          "maxLength": 256,
+          "description": "Narrow to one account's timeline, where the feed supports it."
+        },
+        "kinds": {
+          "type": "array",
+          "description": "Event kinds to include. Omitted or empty means every kind the selected feed supports. Deduplicated before the service enforces its maximum.",
+          "items": {
+            "type": "string",
+            "knownValues": [
+              "cert",
+              "collection",
+              "project-with-cert",
+              "evaluation",
+              "measurement",
+              "endorsement",
+              "update",
+              "repost",
+              "project-follow",
+              "account-follow"
+            ]
+          }
+        },
+        "trustedEvaluators": {
+          "type": "array",
+          "description": "Evaluator DIDs whose active endorsement subjects extend the author scope, where the feed supports it. Deduplicated before the service enforces its maximum.",
+          "items": {
+            "type": "string",
+            "format": "did",
+            "maxLength": 256
+          }
+        },
+        "organizationQuality": {
+          "type": "ref",
+          "ref": "#organizationQualityPolicy",
+          "description": "Organization quality policy, where the feed supports it."
+        }
+      }
+    }
+  }
+}
