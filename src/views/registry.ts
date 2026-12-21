@@ -17,6 +17,23 @@ const recordTypesFor = (
   ...recordViews.custom,
 ]
 
+const assertCustomRecordViews = (feed: ViewFeedRegistration): void => {
+  const seen = new Set<string>()
+  for (const definition of feed.customRecordViews ?? []) {
+    if (seen.has(definition.$type)) {
+      throw new Error(
+        `View feed registry entry ${JSON.stringify(feed.id)} configures duplicate customRecordViews for ${JSON.stringify(definition.$type)}; configure each custom record view once.`,
+      )
+    }
+    seen.add(definition.$type)
+    if (!feed.recordViews.custom.includes(definition.$type)) {
+      throw new Error(
+        `View feed registry entry ${JSON.stringify(feed.id)} configures customRecordViews for ${JSON.stringify(definition.$type)} without listing it in recordViews.custom; add that $type to recordViews.custom so describeViews advertises it, or remove the builder.`,
+      )
+    }
+  }
+}
+
 /** Dispatches exact view feed ids and projects describeViews from the same registrations. */
 export class ViewFeedRegistry {
   readonly #feeds = new Map<string, ViewFeedConfig>()
@@ -28,6 +45,7 @@ export class ViewFeedRegistry {
           `View feed registry contains duplicate feedId ${JSON.stringify(feed.id)}; register each view feed identifier exactly once.`,
         )
       }
+      assertCustomRecordViews(feed)
       const parseParams = feed.parseParams
       if (typeof parseParams !== 'function') {
         throw new TypeError(

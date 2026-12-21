@@ -1,14 +1,24 @@
 import { graphemeLen, utf8Len } from '@atproto/lex'
 
 import { toProtocolBlobRef } from '../hydration/validation.js'
+import {
+  activityRecordView,
+  collectionRecordView,
+  recordViewBasic,
+  updateRecordView,
+} from '../lexicons/org/hypercerts/view/defs.js'
 import type { ViewRecordContext } from './record-reader.js'
 import { validAtUri, validCid, validDatetime, validUri } from './refs.js'
-import type { ViewRecordViewsConfig } from './types.js'
+import type {
+  ViewCustomRecordViewDefinition,
+  ViewRecordViewsConfig,
+} from './types.js'
 import type {
   ViewActivityView,
   ViewActorImage,
   ViewCollectionImage,
   ViewCollectionView,
+  ViewCustomRecordView,
   ViewRecordBasic,
   ViewRecordSubtype,
   ViewRecordView,
@@ -35,6 +45,13 @@ const SMALL_BLOB_MAX_BYTES = 10_485_760
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isCustomRecordView = (
+  value: unknown,
+  expectedType: string,
+  expectedUri: string,
+): value is ViewCustomRecordView =>
+  isObject(value) && value.$type === expectedType && value.uri === expectedUri
 
 const limitedString = (
   value: unknown,
@@ -169,6 +186,81 @@ const subtypeForCollection = (
   }
 }
 
+type BasicRecordFields = Pick<
+  ViewRecordBasic,
+  'title' | 'shortDescription' | 'image'
+>
+
+const limitedTitle = (value: unknown): string | undefined =>
+  limitedString(value, MAX_TITLE_BYTES, MAX_TITLE_GRAPHEMES)
+
+const limitedDescription = (value: unknown): string | undefined =>
+  limitedString(value, MAX_DESCRIPTION_BYTES, MAX_DESCRIPTION_GRAPHEMES)
+
+const basicTitleAndDescriptionFields = (
+  titleValue: unknown,
+  shortDescriptionValue: unknown,
+): BasicRecordFields => {
+  const title = limitedTitle(titleValue)
+  const shortDescription = limitedDescription(shortDescriptionValue)
+  return {
+    ...(title === undefined ? {} : { title }),
+    ...(shortDescription === undefined ? {} : { shortDescription }),
+  }
+}
+
+const basicImageField = (image: string | undefined): BasicRecordFields => ({
+  ...(image === undefined ? {} : { image }),
+})
+
+const basicFieldsForSubtype = (
+  record: Record<string, unknown>,
+  subtype: ViewRecordSubtype,
+): BasicRecordFields => {
+  switch (subtype) {
+    case 'activity':
+      return {
+        ...basicTitleAndDescriptionFields(
+          record.title,
+          record.shortDescription,
+        ),
+        ...basicImageField(uriImageString(record.image)),
+      }
+    case 'collection':
+      return {
+        ...basicTitleAndDescriptionFields(
+          record.title,
+          record.shortDescription,
+        ),
+        ...basicImageField(
+          uriImageString(record.avatar) ?? uriImageString(record.banner),
+        ),
+      }
+    case 'update':
+      return {
+        ...basicTitleAndDescriptionFields(
+          record.title,
+          record.shortDescription,
+        ),
+        ...basicImageField(basicUpdateImage(record)),
+      }
+    case 'evaluation': {
+      const shortDescription = limitedDescription(record.summary)
+      return {
+        ...(shortDescription === undefined ? {} : { shortDescription }),
+      }
+    }
+    case 'measurement': {
+      const title = limitedTitle(record.metric)
+      const shortDescription = limitedDescription(record.comment)
+      return {
+        ...(title === undefined ? {} : { title }),
+        ...(shortDescription === undefined ? {} : { shortDescription }),
+      }
+    }
+  }
+}
+
 /** Builds one basic record view, omitting every invalid or oversized field. */
 export const buildRecordViewBasic = (
   uri: string,
@@ -178,7 +270,7 @@ export const buildRecordViewBasic = (
   const cid = validCid(context?.cid) ?? validCid(fallbackCid)
   if (context === undefined) {
     return {
-      $type: 'org.hypercerts.view.defs#recordViewBasic',
+      $type: recordViewBasic.$type,
       uri,
       ...(cid === undefined ? {} : { cid }),
     }
@@ -187,104 +279,19 @@ export const buildRecordViewBasic = (
   const subtype = subtypeForCollection(context.collection)
   const record = isObject(context.record) ? context.record : undefined
   const base: ViewRecordBasic = {
-    $type: 'org.hypercerts.view.defs#recordViewBasic',
+    $type: recordViewBasic.$type,
     uri,
     ...(cid === undefined ? {} : { cid }),
     ...(subtype === undefined ? {} : { subtype }),
   }
   if (record === undefined || subtype === undefined) return base
-
-  switch (subtype) {
-    case 'activity': {
-      const title = limitedString(
-        record.title,
-        MAX_TITLE_BYTES,
-        MAX_TITLE_GRAPHEMES,
-      )
-      const shortDescription = limitedString(
-        record.shortDescription,
-        MAX_DESCRIPTION_BYTES,
-        MAX_DESCRIPTION_GRAPHEMES,
-      )
-      const image = uriImageString(record.image)
-      return {
-        ...base,
-        ...(title === undefined ? {} : { title }),
-        ...(shortDescription === undefined ? {} : { shortDescription }),
-        ...(image === undefined ? {} : { image }),
-      }
-    }
-    case 'collection': {
-      const title = limitedString(
-        record.title,
-        MAX_TITLE_BYTES,
-        MAX_TITLE_GRAPHEMES,
-      )
-      const shortDescription = limitedString(
-        record.shortDescription,
-        MAX_DESCRIPTION_BYTES,
-        MAX_DESCRIPTION_GRAPHEMES,
-      )
-      const image =
-        uriImageString(record.avatar) ?? uriImageString(record.banner)
-      return {
-        ...base,
-        ...(title === undefined ? {} : { title }),
-        ...(shortDescription === undefined ? {} : { shortDescription }),
-        ...(image === undefined ? {} : { image }),
-      }
-    }
-    case 'update': {
-      const title = limitedString(
-        record.title,
-        MAX_TITLE_BYTES,
-        MAX_TITLE_GRAPHEMES,
-      )
-      const shortDescription = limitedString(
-        record.shortDescription,
-        MAX_DESCRIPTION_BYTES,
-        MAX_DESCRIPTION_GRAPHEMES,
-      )
-      const image = basicUpdateImage(record)
-      return {
-        ...base,
-        ...(title === undefined ? {} : { title }),
-        ...(shortDescription === undefined ? {} : { shortDescription }),
-        ...(image === undefined ? {} : { image }),
-      }
-    }
-    case 'evaluation': {
-      const shortDescription = limitedString(
-        record.summary,
-        MAX_DESCRIPTION_BYTES,
-        MAX_DESCRIPTION_GRAPHEMES,
-      )
-      return {
-        ...base,
-        ...(shortDescription === undefined ? {} : { shortDescription }),
-      }
-    }
-    case 'measurement': {
-      const title = limitedString(
-        record.metric,
-        MAX_TITLE_BYTES,
-        MAX_TITLE_GRAPHEMES,
-      )
-      const shortDescription = limitedString(
-        record.comment,
-        MAX_DESCRIPTION_BYTES,
-        MAX_DESCRIPTION_GRAPHEMES,
-      )
-      return {
-        ...base,
-        ...(title === undefined ? {} : { title }),
-        ...(shortDescription === undefined ? {} : { shortDescription }),
-      }
-    }
+  return {
+    ...base,
+    ...basicFieldsForSubtype(record, subtype),
   }
 }
 
-const buildActivityView = (
+const buildActivityRecordView = (
   uri: string,
   context: ViewRecordContext,
   record: Record<string, unknown>,
@@ -301,7 +308,7 @@ const buildActivityView = (
     ? record.locations.length
     : undefined
   return {
-    $type: 'org.hypercerts.view.defs#activityView',
+    $type: activityRecordView.$type,
     uri,
     ...(cid === undefined ? {} : { cid }),
     title,
@@ -314,7 +321,7 @@ const buildActivityView = (
   }
 }
 
-const buildCollectionView = (
+const buildCollectionRecordView = (
   uri: string,
   context: ViewRecordContext,
   record: Record<string, unknown>,
@@ -330,7 +337,7 @@ const buildCollectionView = (
     ? record.items.length
     : undefined
   return {
-    $type: 'org.hypercerts.view.defs#collectionView',
+    $type: collectionRecordView.$type,
     uri,
     ...(cid === undefined ? {} : { cid }),
     ...(collectionType === undefined ? {} : { collectionType }),
@@ -351,7 +358,7 @@ const updateTarget = (
   return uri === undefined || cid === undefined ? undefined : { uri, cid }
 }
 
-const buildUpdateView = (
+const buildUpdateRecordView = (
   uri: string,
   context: ViewRecordContext,
   record: Record<string, unknown>,
@@ -365,7 +372,7 @@ const buildUpdateView = (
     ? updateTarget(record.subjects[0])
     : undefined
   return {
-    $type: 'org.hypercerts.view.defs#updateView',
+    $type: updateRecordView.$type,
     uri,
     ...(cid === undefined ? {} : { cid }),
     ...(title === undefined ? {} : { title }),
@@ -376,35 +383,77 @@ const buildUpdateView = (
   }
 }
 
+const buildCustomRecordView = (
+  uri: string,
+  context: ViewRecordContext | undefined,
+  fallbackCid: string | undefined,
+  customRecordViews: readonly ViewCustomRecordViewDefinition[] | undefined,
+  hydrated: unknown,
+): ViewCustomRecordView | undefined => {
+  if (customRecordViews === undefined) return undefined
+  for (const definition of customRecordViews) {
+    let candidate: unknown
+    try {
+      candidate = definition.build({
+        uri,
+        context,
+        fallbackCid,
+        ...(hydrated === undefined ? {} : { hydrated }),
+      })
+    } catch {
+      continue
+    }
+    if (!isCustomRecordView(candidate, definition.$type, uri)) continue
+    try {
+      definition.validate.parse(candidate)
+      return candidate
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
 /**
- * Builds the typed record view configured for a feed, or falls back to
- * recordViewBasic when the record cannot satisfy the typed view contract.
+ * Builds the configured custom or shared typed record view for a feed, or
+ * falls back to recordViewBasic when the record cannot satisfy a view contract.
  */
 export const buildRecordView = (
   uri: string,
   context: ViewRecordContext | undefined,
   fallbackCid: string | undefined,
   recordViews: ViewRecordViewsConfig,
+  customRecordViews?: readonly ViewCustomRecordViewDefinition[],
+  hydrated?: unknown,
 ): ViewRecordView => {
+  const custom = buildCustomRecordView(
+    uri,
+    context,
+    fallbackCid,
+    customRecordViews,
+    hydrated,
+  )
+  if (custom !== undefined) return custom
+
   if (context !== undefined && isObject(context.record)) {
     const record = context.record
     if (
       context.collection === 'org.hypercerts.claim.activity' &&
-      recordViews.shared.includes('activityView')
+      recordViews.shared.includes('activityRecordView')
     ) {
-      const view = buildActivityView(uri, context, record)
+      const view = buildActivityRecordView(uri, context, record)
       if (view !== undefined) return view
     } else if (
       context.collection === 'org.hypercerts.collection' &&
-      recordViews.shared.includes('collectionView')
+      recordViews.shared.includes('collectionRecordView')
     ) {
-      const view = buildCollectionView(uri, context, record)
+      const view = buildCollectionRecordView(uri, context, record)
       if (view !== undefined) return view
     } else if (
       context.collection === 'org.hypercerts.context.attachment' &&
-      recordViews.shared.includes('updateView')
+      recordViews.shared.includes('updateRecordView')
     ) {
-      return buildUpdateView(uri, context, record)
+      return buildUpdateRecordView(uri, context, record)
     }
   }
   return buildRecordViewBasic(uri, context, fallbackCid)

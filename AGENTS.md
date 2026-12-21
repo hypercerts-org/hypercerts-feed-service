@@ -112,6 +112,7 @@ Ownership:
 - `src/hydration/service.ts` directly coordinates source validation, omission of invalid selected sources, DID discovery, at most one identity batch, identity projection, total view construction, and output ordering. It must not call the public skeleton service.
 - `src/hydration/identity.ts` owns the batched current Certified-profile query and returns one context per requested DID.
 - `src/hydration/validation.ts` owns strict source/profile validation. `src/hydration/views.ts` owns pure identity precedence and kind-specific view construction. Neither performs I/O.
+- `src/views/` owns view feed dispatch, request resolution, selection, and bounded actor/record hydration. Feed configs may add `customRecordViews` builders that must match `recordViews.custom`; shared code validates each produced view with that feed's generated Lexicon validator and falls back to the shared typed view or `recordViewBasic`, with no feed-specific branches.
 - `src/database.ts` is the only PostgreSQL pool owner.
 - `src/metrics.ts` owns an isolated Prometheus registry with bounded labels.
 

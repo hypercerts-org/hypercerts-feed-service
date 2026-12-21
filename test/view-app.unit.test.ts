@@ -34,9 +34,9 @@ import {
   type CertifiedNetworkViewQueryRow,
 } from '../views/certified-network/config.js'
 import {
-  MAEARTH_FOLLOWING_FEED_ID,
-  MAEARTH_FOLLOWING_PARAMS_TYPE,
-} from '../views/maearth-following/config.js'
+  FOLLOWING_ACTIVITY_FEED_ID,
+  FOLLOWING_ACTIVITY_PARAMS_TYPE,
+} from '../views/following-activity/config.js'
 
 const viewerDid = 'did:plc:ar7c4by46qjdydhdevvrndac'
 const actorDid = 'did:plc:ewvi7nxzyoun6zhxrhs64oiz'
@@ -379,7 +379,7 @@ describe('view HTTP routes', () => {
       ],
       records: [
         {
-          $type: 'org.hypercerts.view.defs#activityView',
+          $type: 'org.hypercerts.view.defs#activityRecordView',
           uri,
           cid,
           title: 'Restore the watershed',
@@ -389,21 +389,20 @@ describe('view HTTP routes', () => {
     expect('cursor' in rawBody).toBe(false)
   })
 
-  it.each([
-    ['skeleton', skeletonPath],
-    ['hydrated', hydratedPath],
-  ] as const)(
-    'rejects the retired feed id on %s with UnsupportedFeed',
-    async (_label, url) => {
-      const { app, database } = buildViewApp()
+  it.each(['hypercerts', 'maearth', 'certified.network', 'maearth.following'])(
+    'rejects retired feedId %s on both POST procedures with UnsupportedFeed',
+    async (feedId) => {
+      for (const url of [skeletonPath, hydratedPath]) {
+        const { app, database } = buildViewApp()
 
-      const response = await app.fetch(
-        post(url, JSON.stringify(viewRequest({ feedId: 'hypercerts' }))),
-      )
+        const response = await app.fetch(
+          post(url, JSON.stringify(viewRequest({ feedId }))),
+        )
 
-      expect(response.status).toBe(400)
-      await expectErrorResponse(response, 'UnsupportedFeed', 'hypercerts')
-      expect(database.calls).toEqual([])
+        expect(response.status).toBe(400)
+        await expectErrorResponse(response, 'UnsupportedFeed', feedId)
+        expect(database.calls).toEqual([])
+      }
     },
   )
 
@@ -442,7 +441,7 @@ describe('view HTTP routes', () => {
           url,
           JSON.stringify(
             viewRequest({
-              params: { $type: 'org.hypercerts.view.maearth#followingParams' },
+              params: { $type: FOLLOWING_ACTIVITY_PARAMS_TYPE },
             }),
           ),
         ),
@@ -461,8 +460,8 @@ describe('view HTTP routes', () => {
       ['kinds', 'trustedEvaluators', 'organizationQuality'],
     ],
     [
-      MAEARTH_FOLLOWING_FEED_ID,
-      MAEARTH_FOLLOWING_PARAMS_TYPE,
+      FOLLOWING_ACTIVITY_FEED_ID,
+      FOLLOWING_ACTIVITY_PARAMS_TYPE,
       ['kinds', 'actorDid'],
     ],
   ] as const)(
@@ -557,7 +556,7 @@ describe('view HTTP routes', () => {
       Buffer.from(
         JSON.stringify({
           version: 1,
-          feedId: 'maearth.following',
+          feedId: 'following-activity',
           value: { value: sortValue, uri },
         }),
       ).toString('base64url'),

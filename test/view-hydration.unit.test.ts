@@ -1,4 +1,5 @@
-import { jsonToLex, type JsonObject } from '@atproto/lex'
+import { jsonToLex, l, type JsonObject } from '@atproto/lex'
+import type { QueryResultRow } from 'pg'
 import { describe, expect, it, vi } from 'vitest'
 
 import { buildActorViewBasic } from '../src/views/actor-views.js'
@@ -20,14 +21,19 @@ import {
   buildRecordView,
   buildRecordViewBasic,
 } from '../src/views/record-views.js'
+import { defineSqlViewFeed } from '../src/views/sql-feed.js'
 import type {
   NormalizedViewParams,
   ResolvedViewFeedRequest,
+  ViewCustomRecordViewDefinition,
   ViewFeedConfig,
   ViewFeedRow,
   ViewRecordViewsConfig,
 } from '../src/views/types.js'
-import { ViewHydratedFeedService } from '../src/views/service.js'
+import {
+  ViewFeedSkeletonService,
+  ViewHydratedFeedService,
+} from '../src/views/service.js'
 import { $output as feedOutput } from '../src/lexicons/org/hypercerts/view/getFeed.js'
 import {
   CERTIFIED_NETWORK_FEED_ID,
@@ -48,8 +54,16 @@ const createdAt = '2026-07-21T10:00:00.000Z'
 const sortValue = '2026-07-21T10:00:00.000000Z'
 const emptyParams: NormalizedViewParams = {
   kinds: [],
-  trustedEvaluators: [],
 }
+const customViewType = 'org.hypercerts.view.test#customRecordView'
+const customRecordViewSchema = l.typedObject(
+  'org.hypercerts.view.test',
+  'customRecordView',
+  l.object({
+    uri: l.string({ format: 'at-uri' }),
+    count: l.optional(l.integer({ minimum: 0 })),
+  }),
+)
 
 const blobJson = (overrides: JsonObject = {}): JsonObject => ({
   $type: 'blob',
@@ -132,6 +146,8 @@ const resolvedFor = (
   rows: readonly ViewFeedRow[],
   recordViews: ViewRecordViewsConfig,
   cursor?: string,
+  customRecordViews?: readonly ViewCustomRecordViewDefinition[],
+  hydrateRecords?: ViewFeedConfig['hydrateRecords'],
 ): {
   readonly resolved: ResolvedViewFeedRequest
   readonly loadPage: ReturnType<typeof vi.fn<ViewFeedConfig['loadPage']>>
@@ -152,6 +168,8 @@ const resolvedFor = (
     defaultLimit: 20,
     maxLimit: 50,
     recordViews,
+    ...(customRecordViews === undefined ? {} : { customRecordViews }),
+    ...(hydrateRecords === undefined ? {} : { hydrateRecords }),
     parseParams: () => emptyParams,
     loadPage,
   }
@@ -165,13 +183,18 @@ const resolvedFor = (
 }
 
 const certifiedRecordViews: ViewRecordViewsConfig = {
-  shared: ['recordViewBasic', 'activityView', 'collectionView', 'updateView'],
+  shared: [
+    'recordViewBasic',
+    'activityRecordView',
+    'collectionRecordView',
+    'updateRecordView',
+  ],
   custom: [],
 }
 
-const maearthRecordViews: ViewRecordViewsConfig = {
-  shared: ['recordViewBasic', 'updateView'],
-  custom: ['org.hypercerts.view.maearth#engagementView'],
+const followingActivityRecordViews: ViewRecordViewsConfig = {
+  shared: ['recordViewBasic', 'updateRecordView'],
+  custom: ['org.hypercerts.view.defs#engagementView'],
 }
 
 const itemRow = (
@@ -191,6 +214,14 @@ const parsedBlob = (value: unknown): unknown => {
   if (typeof value !== 'object' || value === null) return value
   return jsonToLex(value, { strict: true })
 }
+
+const hydratedCount = (value: unknown): number =>
+  typeof value === 'object' &&
+  value !== null &&
+  'count' in value &&
+  typeof value.count === 'number'
+    ? value.count
+    : 0
 
 const expectValidFeedOutput = (output: unknown): void => {
   expect(() => feedOutput.schema.parse(output)).not.toThrow()
@@ -441,14 +472,14 @@ describe('record views', () => {
         ],
       },
     )
-    const activityView = buildRecordView(
+    const activityRecordView = buildRecordView(
       activityUri,
       activityContext,
       undefined,
       certifiedRecordViews,
     )
-    expect(activityView).toEqual({
-      $type: 'org.hypercerts.view.defs#activityView',
+    expect(activityRecordView).toEqual({
+      $type: 'org.hypercerts.view.defs#activityRecordView',
       uri: activityUri,
       cid,
       title: 'Restore the watershed',
@@ -463,7 +494,7 @@ describe('record views', () => {
       locationCount: 2,
     })
 
-    const collectionView = buildRecordView(
+    const collectionRecordView = buildRecordView(
       collectionUri,
       recordContext(collectionUri, 'org.hypercerts.collection', {
         $type: 'org.hypercerts.collection',
@@ -481,8 +512,8 @@ describe('record views', () => {
       undefined,
       certifiedRecordViews,
     )
-    expect(collectionView).toEqual({
-      $type: 'org.hypercerts.view.defs#collectionView',
+    expect(collectionRecordView).toEqual({
+      $type: 'org.hypercerts.view.defs#collectionRecordView',
       uri: collectionUri,
       cid,
       collectionType: 'project',
@@ -496,7 +527,7 @@ describe('record views', () => {
       itemCount: 3,
     })
 
-    const updateView = buildRecordView(
+    const updateRecordView = buildRecordView(
       updateUri,
       recordContext(updateUri, 'org.hypercerts.context.attachment', {
         $type: 'org.hypercerts.context.attachment',
@@ -509,8 +540,8 @@ describe('record views', () => {
       undefined,
       certifiedRecordViews,
     )
-    expect(updateView).toEqual({
-      $type: 'org.hypercerts.view.defs#updateView',
+    expect(updateRecordView).toEqual({
+      $type: 'org.hypercerts.view.defs#updateRecordView',
       uri: updateUri,
       cid,
       title: 'Field report',
@@ -525,7 +556,7 @@ describe('record views', () => {
   })
 
   it('prefers a large banner for collection and smallBlob image for updates', () => {
-    const collectionView = buildRecordView(
+    const collectionRecordView = buildRecordView(
       collectionUri,
       recordContext(collectionUri, 'org.hypercerts.collection', {
         $type: 'org.hypercerts.collection',
@@ -535,15 +566,15 @@ describe('record views', () => {
       undefined,
       certifiedRecordViews,
     )
-    expect(collectionView).toMatchObject({
-      $type: 'org.hypercerts.view.defs#collectionView',
+    expect(collectionRecordView).toMatchObject({
+      $type: 'org.hypercerts.view.defs#collectionRecordView',
       image: {
         $type: 'org.hypercerts.defs#largeImage',
         image: parsedBlob(blobJson()),
       },
     })
 
-    const updateView = buildRecordView(
+    const updateRecordView = buildRecordView(
       updateUri,
       recordContext(updateUri, 'org.hypercerts.context.attachment', {
         $type: 'org.hypercerts.context.attachment',
@@ -552,8 +583,8 @@ describe('record views', () => {
       undefined,
       certifiedRecordViews,
     )
-    expect(updateView).toMatchObject({
-      $type: 'org.hypercerts.view.defs#updateView',
+    expect(updateRecordView).toMatchObject({
+      $type: 'org.hypercerts.view.defs#updateRecordView',
       image: {
         $type: 'org.hypercerts.defs#smallBlob',
         blob: parsedBlob(blobJson()),
@@ -586,7 +617,7 @@ describe('record views', () => {
         title: 'Restore the watershed',
       }),
       undefined,
-      maearthRecordViews,
+      followingActivityRecordViews,
     )
     expect(unsupportedByFeed).toEqual({
       $type: 'org.hypercerts.view.defs#recordViewBasic',
@@ -615,7 +646,7 @@ describe('record views', () => {
       certifiedRecordViews,
     )
     expect(view).toEqual({
-      $type: 'org.hypercerts.view.defs#updateView',
+      $type: 'org.hypercerts.view.defs#updateRecordView',
       uri: updateUri,
       cid,
       shortDescription: 'Kept',
@@ -634,11 +665,107 @@ describe('record views', () => {
       certifiedRecordViews,
     )
     expect(activity).toEqual({
-      $type: 'org.hypercerts.view.defs#activityView',
+      $type: 'org.hypercerts.view.defs#activityRecordView',
       uri: activityUri,
       cid,
       title: 'Activity',
     })
+  })
+
+  it('builds a validated custom record view before shared typed views', () => {
+    const activityContext = recordContext(
+      activityUri,
+      'org.hypercerts.claim.activity',
+      {
+        $type: 'org.hypercerts.claim.activity',
+        title: 'Restore the watershed',
+      },
+    )
+    const build = vi.fn(() => ({
+      $type: customViewType,
+      uri: activityUri,
+      count: 3,
+    }))
+    const view = buildRecordView(
+      activityUri,
+      activityContext,
+      cid,
+      certifiedRecordViews,
+      [
+        {
+          $type: customViewType,
+          build,
+          validate: customRecordViewSchema,
+        },
+      ],
+    )
+
+    expect(view).toEqual({
+      $type: customViewType,
+      uri: activityUri,
+      count: 3,
+    })
+    expect(build).toHaveBeenCalledWith({
+      uri: activityUri,
+      context: activityContext,
+      fallbackCid: cid,
+    })
+  })
+
+  it('falls back to shared typed views or recordViewBasic for missing or invalid custom views', () => {
+    const activityContext = recordContext(
+      activityUri,
+      'org.hypercerts.claim.activity',
+      {
+        $type: 'org.hypercerts.claim.activity',
+        title: 'Restore the watershed',
+      },
+    )
+    const invalidBuilders = [
+      () => undefined,
+      () => ({ $type: customViewType, count: 2 }),
+      () => ({ $type: customViewType, uri: collectionUri, count: 2 }),
+      () => ({ $type: customViewType, uri: activityUri, count: 'two' }),
+      () => ({ $type: 'org.hypercerts.view.test#otherView', uri: activityUri }),
+      () => {
+        throw new Error('builder failed')
+      },
+    ]
+    for (const build of invalidBuilders) {
+      const customRecordViews = [
+        {
+          $type: customViewType,
+          build,
+          validate: customRecordViewSchema,
+        },
+      ]
+      expect(
+        buildRecordView(
+          activityUri,
+          activityContext,
+          undefined,
+          certifiedRecordViews,
+          customRecordViews,
+        ),
+      ).toMatchObject({
+        $type: 'org.hypercerts.view.defs#activityRecordView',
+        uri: activityUri,
+        title: 'Restore the watershed',
+      })
+      expect(
+        buildRecordView(
+          targetUri,
+          undefined,
+          cid,
+          { shared: ['recordViewBasic'], custom: [customViewType] },
+          customRecordViews,
+        ),
+      ).toEqual({
+        $type: 'org.hypercerts.view.defs#recordViewBasic',
+        uri: targetUri,
+        cid,
+      })
+    }
   })
 
   it('builds basic views with field limits and fallback CIDs', () => {
@@ -803,6 +930,103 @@ describe('ViewHydratedFeedService', () => {
     expectValidFeedOutput(output)
   })
 
+  it('emits configured custom record views and falls back per record without failing the page', async () => {
+    const rows: ViewFeedRow[] = [itemRow(activityUri), itemRow(targetUri)]
+    const records = new FakeRecordReader(
+      new Map([
+        [
+          activityUri,
+          recordContext(activityUri, 'org.hypercerts.claim.activity', {
+            $type: 'org.hypercerts.claim.activity',
+            title: 'Activity',
+          }),
+        ],
+      ]),
+    )
+    const build = vi.fn(({ uri }: { readonly uri: string }) =>
+      uri === activityUri
+        ? { $type: customViewType, uri, count: 4 }
+        : { $type: customViewType, uri, count: 'invalid' },
+    )
+    const { resolved } = resolvedFor(
+      rows,
+      { shared: ['recordViewBasic'], custom: [customViewType] },
+      undefined,
+      [
+        {
+          $type: customViewType,
+          build,
+          validate: customRecordViewSchema,
+        },
+      ],
+    )
+    const output = await new ViewHydratedFeedService(
+      new FakeActorReader(),
+      records,
+    ).getFeed(resolved)
+
+    expect(build).toHaveBeenCalledTimes(2)
+    expect(output.records).toEqual([
+      {
+        $type: customViewType,
+        uri: activityUri,
+        count: 4,
+      },
+      {
+        $type: 'org.hypercerts.view.defs#recordViewBasic',
+        uri: targetUri,
+        cid,
+      },
+    ])
+    expectValidFeedOutput(output)
+  })
+
+  it('does not invoke custom builders for a feed that does not configure them', async () => {
+    const rows = [itemRow(activityUri)]
+    const records = new FakeRecordReader(
+      new Map([
+        [
+          activityUri,
+          recordContext(activityUri, 'org.hypercerts.claim.activity', {
+            $type: 'org.hypercerts.claim.activity',
+            title: 'Activity',
+          }),
+        ],
+      ]),
+    )
+    const build = vi.fn(() => ({
+      $type: customViewType,
+      uri: activityUri,
+      count: 1,
+    }))
+    const customFeed = resolvedFor(
+      rows,
+      { shared: ['recordViewBasic'], custom: [customViewType] },
+      undefined,
+      [{ $type: customViewType, build, validate: customRecordViewSchema }],
+    )
+    const service = new ViewHydratedFeedService(new FakeActorReader(), records)
+    await service.getFeed(customFeed.resolved)
+    expect(build).toHaveBeenCalledTimes(1)
+
+    build.mockClear()
+    const plainFeed = resolvedFor(rows, {
+      shared: ['recordViewBasic', 'activityRecordView'],
+      custom: [],
+    })
+    const output = await service.getFeed(plainFeed.resolved)
+
+    expect(build).not.toHaveBeenCalled()
+    expect(output.records).toMatchObject([
+      {
+        $type: 'org.hypercerts.view.defs#activityRecordView',
+        uri: activityUri,
+        title: 'Activity',
+      },
+    ])
+    expectValidFeedOutput(output)
+  })
+
   it('emits typed views where configured and basic fallback for missing rows', async () => {
     const rows: ViewFeedRow[] = [
       itemRow(activityUri, { kind: 'cert' }),
@@ -829,7 +1053,7 @@ describe('ViewHydratedFeedService', () => {
         ],
       ]),
     )
-    const { resolved } = resolvedFor(rows, maearthRecordViews)
+    const { resolved } = resolvedFor(rows, followingActivityRecordViews)
     const output = await new ViewHydratedFeedService(actors, records).getFeed(
       resolved,
     )
@@ -843,7 +1067,7 @@ describe('ViewHydratedFeedService', () => {
         title: 'Activity',
       },
       {
-        $type: 'org.hypercerts.view.defs#updateView',
+        $type: 'org.hypercerts.view.defs#updateRecordView',
         uri: updateUri,
         cid,
         title: 'Update',
@@ -856,5 +1080,200 @@ describe('ViewHydratedFeedService', () => {
     ])
     expect(JSON.stringify(output)).not.toContain('raw-record-value')
     expectValidFeedOutput(output)
+  })
+
+  it('uses a feed-owned record hydrator for records and custom data in one batch', async () => {
+    const rows = [itemRow(activityUri)]
+    const activityContext = recordContext(
+      activityUri,
+      'org.hypercerts.claim.activity',
+      {
+        $type: 'org.hypercerts.claim.activity',
+        title: 'Activity',
+      },
+    )
+    const actors = new FakeActorReader(
+      new Map([[actorDid, { did: actorDid, isOrganization: false }]]),
+    )
+    const records = new FakeRecordReader()
+    const hydrateRecords = vi.fn((uris: readonly string[]) => {
+      expect(uris).toEqual([activityUri])
+      return Promise.resolve({
+        records: new Map([[activityUri, activityContext]]),
+        custom: new Map<string, unknown>([[activityUri, { count: 9 }]]),
+      })
+    })
+    const build = vi.fn(
+      ({
+        uri,
+        hydrated,
+      }: {
+        readonly uri: string
+        readonly hydrated?: unknown
+      }) => ({
+        $type: customViewType,
+        uri,
+        count: hydratedCount(hydrated),
+      }),
+    )
+    const { resolved } = resolvedFor(
+      rows,
+      { shared: ['recordViewBasic'], custom: [customViewType] },
+      undefined,
+      [{ $type: customViewType, build, validate: customRecordViewSchema }],
+      hydrateRecords,
+    )
+    const service = new ViewHydratedFeedService(actors, records)
+    const output = await service.getFeed(resolved)
+
+    expect(actors.calls).toEqual([[actorDid]])
+    expect(hydrateRecords).toHaveBeenCalledTimes(1)
+    expect(records.calls).toEqual([])
+    expect(actors.calls.length + hydrateRecords.mock.calls.length).toBe(2)
+    expect(build).toHaveBeenCalledWith({
+      uri: activityUri,
+      context: activityContext,
+      fallbackCid: cid,
+      hydrated: { count: 9 },
+    })
+    expect(output.records).toEqual([
+      { $type: customViewType, uri: activityUri, count: 9 },
+    ])
+    expectValidFeedOutput(output)
+
+    const skeleton = await new ViewFeedSkeletonService().getFeedSkeleton(
+      resolved,
+    )
+    expect(skeleton.feed).toHaveLength(1)
+    expect(
+      actors.calls.length +
+        hydrateRecords.mock.calls.length +
+        records.calls.length,
+    ).toBe(2)
+    expectValidFeedOutput({ ...output, feed: skeleton.feed })
+  })
+
+  it('falls back to generic record reading when the feed hydrator rejects', async () => {
+    const rows = [itemRow(activityUri)]
+    const activityContext = recordContext(
+      activityUri,
+      'org.hypercerts.claim.activity',
+      {
+        $type: 'org.hypercerts.claim.activity',
+        title: 'Activity',
+      },
+    )
+    const actors = new FakeActorReader()
+    const records = new FakeRecordReader(
+      new Map([[activityUri, activityContext]]),
+    )
+    const hydrateRecords = vi.fn(() =>
+      Promise.reject(new Error('custom hydration failed')),
+    )
+    const build = vi.fn(() => undefined)
+    const { resolved } = resolvedFor(
+      rows,
+      {
+        shared: ['recordViewBasic', 'activityRecordView'],
+        custom: [customViewType],
+      },
+      undefined,
+      [{ $type: customViewType, build, validate: customRecordViewSchema }],
+      hydrateRecords,
+    )
+    const output = await new ViewHydratedFeedService(actors, records).getFeed(
+      resolved,
+    )
+
+    expect(hydrateRecords).toHaveBeenCalledTimes(1)
+    expect(records.calls).toEqual([[activityUri]])
+    expect(build).not.toHaveBeenCalled()
+    expect(output.records).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#activityRecordView',
+        uri: activityUri,
+        cid,
+        title: 'Activity',
+      },
+    ])
+    expectValidFeedOutput(output)
+  })
+
+  it('falls back when a schema-valid custom view names another record URI', async () => {
+    const rows = [itemRow(activityUri)]
+    const activityContext = recordContext(
+      activityUri,
+      'org.hypercerts.claim.activity',
+      {
+        $type: 'org.hypercerts.claim.activity',
+        title: 'Activity',
+      },
+    )
+    const records = new FakeRecordReader(
+      new Map([[activityUri, activityContext]]),
+    )
+    const build = vi.fn(() => ({
+      $type: customViewType,
+      uri: targetUri,
+      count: 2,
+    }))
+    const { resolved } = resolvedFor(
+      rows,
+      {
+        shared: ['recordViewBasic', 'activityRecordView'],
+        custom: [customViewType],
+      },
+      undefined,
+      [{ $type: customViewType, build, validate: customRecordViewSchema }],
+    )
+    const output = await new ViewHydratedFeedService(
+      new FakeActorReader(),
+      records,
+    ).getFeed(resolved)
+
+    expect(output.records).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#activityRecordView',
+        uri: activityUri,
+        cid,
+        title: 'Activity',
+      },
+    ])
+    expectValidFeedOutput(output)
+  })
+})
+
+describe('defineSqlViewFeed', () => {
+  it('preserves a feed-owned record hydrator on the built feed config', () => {
+    type Row = QueryResultRow & { readonly uri: string }
+    const hydrateRecords = vi.fn(() =>
+      Promise.resolve({ records: new Map(), custom: new Map() }),
+    )
+    const feed = defineSqlViewFeed<Row>(
+      { database: { query: () => Promise.resolve({ rows: [] }) } },
+      {
+        id: 'test-feed',
+        description: 'Test feed',
+        requiresViewer: false,
+        paramsType: 'org.hypercerts.view.test#params',
+        acceptedParams: [],
+        supportedKinds: [],
+        defaultLimit: 20,
+        maxLimit: 50,
+        recordViews: { shared: ['recordViewBasic'], custom: [] },
+        hydrateRecords,
+        parseParams: () => emptyParams,
+        sql: 'SELECT 1',
+        bind: () => [],
+        mapRow: (row) => ({
+          uri: row.uri,
+          actorDid,
+          kind: 'cert',
+          sortAt: sortValue,
+        }),
+      },
+    )
+
+    expect(feed.hydrateRecords).toBe(hydrateRecords)
   })
 })

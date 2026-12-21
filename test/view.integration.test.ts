@@ -29,11 +29,11 @@ import {
   type CertifiedNetworkViewQueryRow,
 } from '../views/certified-network/config.js'
 import {
-  MAEARTH_FOLLOWING_FEED_ID,
-  MAEARTH_FOLLOWING_PARAMS_TYPE,
-  createMaearthFollowingFeed,
-  type MaearthFollowingViewQueryRow,
-} from '../views/maearth-following/config.js'
+  FOLLOWING_ACTIVITY_FEED_ID,
+  FOLLOWING_ACTIVITY_PARAMS_TYPE,
+  createFollowingActivityFeed,
+  type FollowingActivityViewQueryRow,
+} from '../views/following-activity/config.js'
 
 const connectionString = process.env.TEST_DATABASE_URL
 if (connectionString === undefined || connectionString === '') {
@@ -73,13 +73,13 @@ const certifiedFeed = createCertifiedNetworkFeed(
   [],
 )
 
-const maearthFeed = createMaearthFollowingFeed({
+const followingFeed = createFollowingActivityFeed({
   database: {
     query: (
       text: string,
       values: readonly unknown[] = [],
-    ): Promise<{ readonly rows: readonly MaearthFollowingViewQueryRow[] }> =>
-      pool.query<MaearthFollowingViewQueryRow>(text, [...values]),
+    ): Promise<{ readonly rows: readonly FollowingActivityViewQueryRow[] }> =>
+      pool.query<FollowingActivityViewQueryRow>(text, [...values]),
   },
 })
 
@@ -99,7 +99,7 @@ const recordReader = new PostgresViewRecordReader({
     pool.query<ViewRecordQueryRow>(text, [...values]),
 })
 
-const registry = new ViewFeedRegistry([certifiedFeed, maearthFeed])
+const registry = new ViewFeedRegistry([certifiedFeed, followingFeed])
 const skeletonService = new ViewFeedSkeletonService()
 const hydratedService = new ViewHydratedFeedService(actorReader, recordReader)
 
@@ -155,13 +155,13 @@ const certifiedRequest = (
   ...extra,
 })
 
-const maearthRequest = (
+const followingRequest = (
   viewerDid: string,
   extra: Readonly<Record<string, unknown>> = {},
 ): Record<string, unknown> => ({
-  feedId: MAEARTH_FOLLOWING_FEED_ID,
+  feedId: FOLLOWING_ACTIVITY_FEED_ID,
   viewerDid,
-  params: { $type: MAEARTH_FOLLOWING_PARAMS_TYPE },
+  params: { $type: FOLLOWING_ACTIVITY_PARAMS_TYPE },
   ...extra,
 })
 
@@ -293,7 +293,7 @@ afterAll(async () => {
 })
 
 describe('view procedures against Postgres', () => {
-  it('serves certified.network skeleton without hydration and hydrated typed views with page cursors', async () => {
+  it('serves certified-network skeleton without hydration and hydrated typed views with page cursors', async () => {
     const { viewer, author, seeded } = await seedCertifiedFeedData()
     const firstResolved = resolveRequest(certifiedRequest(viewer, { limit: 2 }))
 
@@ -346,7 +346,7 @@ describe('view procedures against Postgres', () => {
       ]),
     )
     expect(hydratedRecords.get(seeded.activity)).toMatchObject({
-      $type: 'org.hypercerts.view.defs#activityView',
+      $type: 'org.hypercerts.view.defs#activityRecordView',
       uri: seeded.activity,
       cid,
       title: 'Restore the watershed',
@@ -360,7 +360,7 @@ describe('view procedures against Postgres', () => {
       locationCount: 2,
     })
     expect(hydratedRecords.get(seeded.collection)).toMatchObject({
-      $type: 'org.hypercerts.view.defs#collectionView',
+      $type: 'org.hypercerts.view.defs#collectionRecordView',
       uri: seeded.collection,
       cid,
       collectionType: 'project',
@@ -373,7 +373,7 @@ describe('view procedures against Postgres', () => {
       itemCount: 2,
     })
     expect(hydratedRecords.get(seeded.update)).toMatchObject({
-      $type: 'org.hypercerts.view.defs#updateView',
+      $type: 'org.hypercerts.view.defs#updateRecordView',
       uri: seeded.update,
       cid,
       title: 'Field report',
@@ -417,7 +417,7 @@ describe('view procedures against Postgres', () => {
     expect(feedOutput.schema.parse(output)).toEqual(output)
   })
 
-  it('serves maearth.following with updateView and basic record fallback for project follows', async () => {
+  it('serves following-activity with updateRecordView and basic record fallback for project follows', async () => {
     const viewer = did()
     const author = did()
     const viewerFollow = await seed(
@@ -437,11 +437,11 @@ describe('view procedures against Postgres', () => {
       'org.hypercerts.context.attachment',
       {
         contentType: 'update',
-        title: 'MaEarth update',
+        title: 'Following update',
         content: [
           {
             $type: 'org.hypercerts.defs#uri',
-            uri: 'https://example.com/maearth.png',
+            uri: 'https://example.com/following.png',
           },
         ],
       },
@@ -459,7 +459,7 @@ describe('view procedures against Postgres', () => {
       { createdAt: '2026-07-21T09:00:00Z' },
     )
 
-    const resolved = resolveRequest(maearthRequest(viewer))
+    const resolved = resolveRequest(followingRequest(viewer))
     const skeleton = await skeletonService.getFeedSkeleton(resolved)
     expect(skeletonOutput.schema.parse(skeleton)).toEqual(skeleton)
     expect(skeleton.feed.map((row) => row.uri)).toEqual([
@@ -480,12 +480,12 @@ describe('view procedures against Postgres', () => {
       output.records.map((record) => [record.uri, record]),
     )
     expect(records.get(update)).toMatchObject({
-      $type: 'org.hypercerts.view.defs#updateView',
+      $type: 'org.hypercerts.view.defs#updateRecordView',
       uri: update,
-      title: 'MaEarth update',
+      title: 'Following update',
       image: {
         $type: 'org.hypercerts.defs#uri',
-        uri: 'https://example.com/maearth.png',
+        uri: 'https://example.com/following.png',
       },
     })
     expect(records.get(projectUri)).toEqual({

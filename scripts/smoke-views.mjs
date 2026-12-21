@@ -21,8 +21,9 @@ const viewer = `did:web:smoke-viewer-${suffix}.example`
 const author = `did:web:smoke-author-${suffix}.example`
 const cid = 'bafyreia3tbsfxe3cc75xrxyyn6qc42oupi73fxiox76prlyi5bpx7hr72u'
 const blobCid = 'bafkreiehxpuhtr5f6v4eu4byjo2j7kkrhjvd7psmfu4imnpdzb3bdqb7vy'
-const certifiedParamsType = 'org.hypercerts.view.certified#networkParams'
-const maearthParamsType = 'org.hypercerts.view.maearth#followingParams'
+const certifiedParamsType = 'org.hypercerts.view.certifiedNetwork#networkParams'
+const followingParamsType =
+  'org.hypercerts.view.followingActivity#followingParams'
 
 const log = (line = '') => {
   process.stdout.write(`${line}\n`)
@@ -327,6 +328,370 @@ const validateBody = (schema, label, body) => {
   }
 }
 
+const assertDescribeViews = async (baseUrl, describeSchema) => {
+  const describe = await callHttp(
+    baseUrl,
+    'describeViews public',
+    'GET',
+    '/xrpc/org.hypercerts.view.describeViews',
+  )
+  assert(describe.status === 200, 'describeViews must return 200')
+  validateBody(describeSchema, 'describeViews', describe.body)
+  assert(
+    Array.isArray(describe.body.views) &&
+      describe.body.views.map((view) => view.id).join(',') ===
+        'certified-network,following-activity',
+    'describeViews must list certified-network then following-activity',
+  )
+  const certifiedInfo = describe.body.views[0]
+  const followingInfo = describe.body.views[1]
+  assert(
+    certifiedInfo.paramsType === certifiedParamsType,
+    'certified-network paramsType must match',
+  )
+  assert(
+    JSON.stringify(certifiedInfo.params.map((param) => param.name)) ===
+      JSON.stringify(['kinds', 'trustedEvaluators', 'organizationQuality']),
+    'certified-network params must match the expected declarations',
+  )
+  assert(
+    JSON.stringify(certifiedInfo.recordTypes) ===
+      JSON.stringify([
+        'org.hypercerts.view.defs#recordViewBasic',
+        'org.hypercerts.view.defs#activityRecordView',
+        'org.hypercerts.view.defs#collectionRecordView',
+        'org.hypercerts.view.defs#updateRecordView',
+      ]),
+    'certified-network recordTypes must match the configured stored record views',
+  )
+  assert(
+    followingInfo.paramsType === followingParamsType,
+    'following-activity paramsType must match',
+  )
+  assert(
+    JSON.stringify(followingInfo.params.map((param) => param.name)) ===
+      JSON.stringify(['kinds', 'actorDid']),
+    'following-activity params must match the expected declarations',
+  )
+  assert(
+    JSON.stringify(followingInfo.recordTypes) ===
+      JSON.stringify([
+        'org.hypercerts.view.defs#recordViewBasic',
+        'org.hypercerts.view.defs#updateRecordView',
+        'org.hypercerts.view.defs#engagementView',
+      ]),
+    'following-activity recordTypes must match its configured shared and custom record views',
+  )
+  assert(
+    certifiedInfo.requiresViewer === true &&
+      followingInfo.requiresViewer === true,
+    'both registered feeds must require a viewer',
+  )
+}
+
+const assertSkeletonPages = async (baseUrl, skeletonSchema, request) => {
+  const skeletonPage1 = await callHttp(
+    baseUrl,
+    'getFeedSkeleton certified page 1',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    request,
+  )
+  assert(skeletonPage1.status === 200, 'skeleton page 1 must return 200')
+  validateBody(skeletonSchema, 'getFeedSkeleton page 1', skeletonPage1.body)
+  assert(
+    Array.isArray(skeletonPage1.body.feed) &&
+      skeletonPage1.body.feed.length === 2,
+    'skeleton page 1 must return two rows for limit 2',
+  )
+  assert(
+    !('actors' in skeletonPage1.body) && !('records' in skeletonPage1.body),
+    'skeleton response must not include actors or records',
+  )
+  assert(
+    skeletonPage1.body.feed.every(
+      (row) =>
+        row.$type === 'org.hypercerts.view.defs#itemView' &&
+        typeof row.uri === 'string' &&
+        typeof row.sortAt === 'string' &&
+        row.actor?.$type === 'org.hypercerts.view.defs#accountRef',
+    ),
+    'skeleton rows must be itemView refs with actor accountRef',
+  )
+  assert(
+    typeof skeletonPage1.body.cursor === 'string',
+    'skeleton page 1 must return a cursor',
+  )
+  const skeletonPage2 = await callHttp(
+    baseUrl,
+    'getFeedSkeleton certified page 2',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    { ...request, cursor: skeletonPage1.body.cursor },
+  )
+  assert(skeletonPage2.status === 200, 'skeleton page 2 must return 200')
+  validateBody(skeletonSchema, 'getFeedSkeleton page 2', skeletonPage2.body)
+  assert(
+    Array.isArray(skeletonPage2.body.feed) &&
+      skeletonPage2.body.feed.length === 1,
+    'skeleton page 2 must return the remaining row',
+  )
+  assert(
+    skeletonPage2.body.cursor === undefined,
+    'skeleton page 2 must omit the cursor at end of stream',
+  )
+  return skeletonPage1
+}
+
+const assertHydratedFeedPage1 = async (
+  baseUrl,
+  feedSchema,
+  skeletonPage1,
+  request,
+) => {
+  const feedPage1 = await callHttp(
+    baseUrl,
+    'getFeed certified page 1',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeed',
+    request,
+  )
+  assert(feedPage1.status === 200, 'hydrated page 1 must return 200')
+  validateBody(feedSchema, 'getFeed page 1', feedPage1.body)
+  assert(
+    feedPage1.body.feed.map((row) => row.uri).join(',') ===
+      skeletonPage1.body.feed.map((row) => row.uri).join(','),
+    'hydrated page 1 rows must match skeleton rows',
+  )
+  assert(
+    Array.isArray(feedPage1.body.actors) && feedPage1.body.actors.length >= 1,
+    'hydrated page 1 must include actors',
+  )
+  assert(
+    Array.isArray(feedPage1.body.records) && feedPage1.body.records.length >= 2,
+    'hydrated page 1 must include records',
+  )
+  assert(
+    typeof feedPage1.body.cursor === 'string',
+    'hydrated page 1 must return a cursor',
+  )
+  const feedActor = feedPage1.body.actors.find((actor) => actor.did === author)
+  assert(
+    feedActor?.displayName === 'Smoke Author' &&
+      feedActor?.avatar === 'https://example.com/avatar.png' &&
+      feedActor?.isOrganization === true,
+    'hydrated page 1 must include the author actor view',
+  )
+  const page1Types = new Set(
+    feedPage1.body.records.map((record) => record.$type),
+  )
+  assert(
+    page1Types.has('org.hypercerts.view.defs#activityRecordView') &&
+      page1Types.has('org.hypercerts.view.defs#collectionRecordView'),
+    'hydrated page 1 must include activityRecordView and collectionRecordView',
+  )
+  const activityRecordView = feedPage1.body.records.find(
+    (record) => record.$type === 'org.hypercerts.view.defs#activityRecordView',
+  )
+  assert(
+    activityRecordView?.title === 'Smoke activity' &&
+      activityRecordView?.locationCount === 2 &&
+      activityRecordView?.image?.$type === 'org.hypercerts.defs#smallImage',
+    'activityRecordView must include title, locationCount, and smallImage',
+  )
+  const collectionRecordView = feedPage1.body.records.find(
+    (record) =>
+      record.$type === 'org.hypercerts.view.defs#collectionRecordView',
+  )
+  assert(
+    collectionRecordView?.title === 'Smoke project collection' &&
+      collectionRecordView?.collectionType === 'project' &&
+      collectionRecordView?.itemCount === 2,
+    'collectionRecordView must include title, collectionType, and itemCount',
+  )
+  assert(
+    !JSON.stringify(feedPage1.body).includes('secretField') &&
+      !JSON.stringify(feedPage1.body).includes('must-not-leak'),
+    'hydrated response must not expose raw record JSON',
+  )
+  return feedPage1
+}
+
+const assertHydratedFeedPage2 = async (
+  baseUrl,
+  feedSchema,
+  request,
+  feedPage1,
+) => {
+  const feedPage2 = await callHttp(
+    baseUrl,
+    'getFeed certified page 2',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeed',
+    { ...request, cursor: feedPage1.body.cursor },
+  )
+  assert(feedPage2.status === 200, 'hydrated page 2 must return 200')
+  validateBody(feedSchema, 'getFeed page 2', feedPage2.body)
+  assert(
+    feedPage2.body.feed.length === 1 &&
+      feedPage2.body.feed[0].kind === 'update',
+    'hydrated page 2 must return the update row',
+  )
+  const updateRecordView = feedPage2.body.records.find(
+    (record) => record.$type === 'org.hypercerts.view.defs#updateRecordView',
+  )
+  assert(
+    updateRecordView?.title === 'Smoke update' &&
+      updateRecordView?.target?.uri ===
+        `at://${author}/org.hypercerts.claim.activity/activity-${suffix}`,
+    'updateRecordView must include title and target strongRef',
+  )
+}
+
+const assertFollowingActivityFeed = async (
+  baseUrl,
+  feedSchema,
+  followingParams,
+) => {
+  const following = await callHttp(
+    baseUrl,
+    'getFeed following-activity basic',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeed',
+    {
+      feedId: 'following-activity',
+      viewerDid: viewer,
+      params: followingParams,
+    },
+  )
+  assert(following.status === 200, 'following-activity getFeed must return 200')
+  validateBody(feedSchema, 'getFeed following-activity', following.body)
+  assert(
+    following.body.feed.length === 1 &&
+      following.body.feed[0].kind === 'update',
+    'following-activity must return the seeded update row',
+  )
+  assert(
+    following.body.records.some(
+      (record) =>
+        record.$type === 'org.hypercerts.view.defs#updateRecordView' &&
+        record.title === 'Smoke update',
+    ),
+    'following-activity must hydrate the updateRecordView',
+  )
+}
+
+const assertErrorResponses = async (
+  baseUrl,
+  request,
+  certifiedParams,
+  followingParams,
+  skeletonPage1,
+) => {
+  for (const feedId of [
+    'hypercerts',
+    'maearth',
+    'certified.network',
+    'maearth.following',
+  ]) {
+    const retiredId = await callHttp(
+      baseUrl,
+      `error retired feedId ${feedId}`,
+      'POST',
+      '/xrpc/org.hypercerts.view.getFeedSkeleton',
+      {
+        feedId,
+        viewerDid: viewer,
+        params: certifiedParams,
+      },
+    )
+    assert(
+      retiredId.status === 400 && retiredId.body.error === 'UnsupportedFeed',
+      `retired feedId ${feedId} must return 400 UnsupportedFeed`,
+    )
+  }
+
+  const missingViewer = await callHttp(
+    baseUrl,
+    'error missing viewerDid',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    { feedId: 'certified-network', params: certifiedParams },
+  )
+  assert(
+    missingViewer.status === 400 &&
+      missingViewer.body.error === 'InvalidRequest' &&
+      String(missingViewer.body.message).includes('viewerDid'),
+    'missing viewerDid must return 400 InvalidRequest naming viewerDid',
+  )
+
+  const wrongParams = await callHttp(
+    baseUrl,
+    'error wrong params $type',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    {
+      feedId: 'certified-network',
+      viewerDid: viewer,
+      params: { $type: followingParamsType },
+    },
+  )
+  assert(
+    wrongParams.status === 400 &&
+      wrongParams.body.error === 'InvalidRequest' &&
+      String(wrongParams.body.message).includes('$type'),
+    'wrong params $type must return 400 InvalidRequest',
+  )
+
+  const malformedBearer = await callHttp(
+    baseUrl,
+    'error malformed bearer',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeed',
+    request,
+    { authorization: 'Bearer not-a-jwt' },
+  )
+  assert(
+    malformedBearer.status === 401 &&
+      malformedBearer.body.error === 'AuthenticationRequired',
+    'malformed bearer must return 401 AuthenticationRequired',
+  )
+
+  const malformedCursor = await callHttp(
+    baseUrl,
+    'error malformed cursor',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    {
+      ...request,
+      cursor: 'not base64url!',
+    },
+  )
+  assert(
+    malformedCursor.status === 400 &&
+      malformedCursor.body.error === 'InvalidCursor',
+    'malformed cursor must return 400 InvalidCursor',
+  )
+
+  const otherFeedCursor = await callHttp(
+    baseUrl,
+    'error other-feed cursor',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    {
+      feedId: 'following-activity',
+      viewerDid: viewer,
+      params: followingParams,
+      cursor: skeletonPage1.body.cursor,
+    },
+  )
+  assert(
+    otherFeedCursor.status === 400 &&
+      otherFeedCursor.body.error === 'InvalidCursor',
+    'other-feed cursor must return 400 InvalidCursor',
+  )
+}
+
 const main = async () => {
   log('Views sandbox smoke')
   log(`database: ${redactedDatabaseUrl}`)
@@ -354,317 +719,44 @@ const main = async () => {
       './dist/src/lexicons/org/hypercerts/view/describeViews.js',
     )
 
-    const describe = await callHttp(
-      server.baseUrl,
-      'describeViews public',
-      'GET',
-      '/xrpc/org.hypercerts.view.describeViews',
-    )
-    assert(describe.status === 200, 'describeViews must return 200')
-    validateBody(describeSchema, 'describeViews', describe.body)
-    assert(
-      Array.isArray(describe.body.views) &&
-        describe.body.views.map((view) => view.id).join(',') ===
-          'certified.network,maearth.following',
-      'describeViews must list certified.network then maearth.following',
-    )
-    const certifiedInfo = describe.body.views[0]
-    const maearthInfo = describe.body.views[1]
-    assert(
-      certifiedInfo.paramsType === certifiedParamsType,
-      'certified.network paramsType must match',
-    )
-    assert(
-      JSON.stringify(certifiedInfo.params.map((param) => param.name)) ===
-        JSON.stringify(['kinds', 'trustedEvaluators', 'organizationQuality']),
-      'certified.network params must match the expected declarations',
-    )
-    assert(
-      maearthInfo.paramsType === maearthParamsType,
-      'maearth.following paramsType must match',
-    )
-    assert(
-      JSON.stringify(maearthInfo.params.map((param) => param.name)) ===
-        JSON.stringify(['kinds', 'actorDid']),
-      'maearth.following params must match the expected declarations',
-    )
-    assert(
-      certifiedInfo.requiresViewer === true &&
-        maearthInfo.requiresViewer === true,
-      'both registered feeds must require a viewer',
-    )
+    await assertDescribeViews(server.baseUrl, describeSchema)
 
     const certifiedParams = { $type: certifiedParamsType }
     const skeletonRequest = {
-      feedId: 'certified.network',
+      feedId: 'certified-network',
       viewerDid: viewer,
       params: certifiedParams,
       limit: 2,
     }
-    const skeletonPage1 = await callHttp(
+    const skeletonPage1 = await assertSkeletonPages(
       server.baseUrl,
-      'getFeedSkeleton certified page 1',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeedSkeleton',
+      skeletonSchema,
       skeletonRequest,
     )
-    assert(skeletonPage1.status === 200, 'skeleton page 1 must return 200')
-    validateBody(skeletonSchema, 'getFeedSkeleton page 1', skeletonPage1.body)
-    assert(
-      Array.isArray(skeletonPage1.body.feed) &&
-        skeletonPage1.body.feed.length === 2,
-      'skeleton page 1 must return two rows for limit 2',
-    )
-    assert(
-      !('actors' in skeletonPage1.body) && !('records' in skeletonPage1.body),
-      'skeleton response must not include actors or records',
-    )
-    assert(
-      skeletonPage1.body.feed.every(
-        (row) =>
-          row.$type === 'org.hypercerts.view.defs#itemView' &&
-          typeof row.uri === 'string' &&
-          typeof row.sortAt === 'string' &&
-          row.actor?.$type === 'org.hypercerts.view.defs#accountRef',
-      ),
-      'skeleton rows must be itemView refs with actor accountRef',
-    )
-    assert(
-      typeof skeletonPage1.body.cursor === 'string',
-      'skeleton page 1 must return a cursor',
-    )
-    const skeletonPage2 = await callHttp(
+    const feedPage1 = await assertHydratedFeedPage1(
       server.baseUrl,
-      'getFeedSkeleton certified page 2',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeedSkeleton',
-      { ...skeletonRequest, cursor: skeletonPage1.body.cursor },
-    )
-    assert(skeletonPage2.status === 200, 'skeleton page 2 must return 200')
-    validateBody(skeletonSchema, 'getFeedSkeleton page 2', skeletonPage2.body)
-    assert(
-      Array.isArray(skeletonPage2.body.feed) &&
-        skeletonPage2.body.feed.length === 1,
-      'skeleton page 2 must return the remaining row',
-    )
-    assert(
-      skeletonPage2.body.cursor === undefined,
-      'skeleton page 2 must omit the cursor at end of stream',
-    )
-
-    const feedPage1 = await callHttp(
-      server.baseUrl,
-      'getFeed certified page 1',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeed',
+      feedSchema,
+      skeletonPage1,
       skeletonRequest,
     )
-    assert(feedPage1.status === 200, 'hydrated page 1 must return 200')
-    validateBody(feedSchema, 'getFeed page 1', feedPage1.body)
-    assert(
-      feedPage1.body.feed.map((row) => row.uri).join(',') ===
-        skeletonPage1.body.feed.map((row) => row.uri).join(','),
-      'hydrated page 1 rows must match skeleton rows',
-    )
-    assert(
-      Array.isArray(feedPage1.body.actors) && feedPage1.body.actors.length >= 1,
-      'hydrated page 1 must include actors',
-    )
-    assert(
-      Array.isArray(feedPage1.body.records) &&
-        feedPage1.body.records.length >= 2,
-      'hydrated page 1 must include records',
-    )
-    assert(
-      typeof feedPage1.body.cursor === 'string',
-      'hydrated page 1 must return a cursor',
-    )
-    const feedActor = feedPage1.body.actors.find(
-      (actor) => actor.did === author,
-    )
-    assert(
-      feedActor?.displayName === 'Smoke Author' &&
-        feedActor?.avatar === 'https://example.com/avatar.png' &&
-        feedActor?.isOrganization === true,
-      'hydrated page 1 must include the author actor view',
-    )
-    const page1Types = new Set(
-      feedPage1.body.records.map((record) => record.$type),
-    )
-    assert(
-      page1Types.has('org.hypercerts.view.defs#activityView') &&
-        page1Types.has('org.hypercerts.view.defs#collectionView'),
-      'hydrated page 1 must include activityView and collectionView',
-    )
-    const activityView = feedPage1.body.records.find(
-      (record) => record.$type === 'org.hypercerts.view.defs#activityView',
-    )
-    assert(
-      activityView?.title === 'Smoke activity' &&
-        activityView?.locationCount === 2 &&
-        activityView?.image?.$type === 'org.hypercerts.defs#smallImage',
-      'activityView must include title, locationCount, and smallImage',
-    )
-    const collectionView = feedPage1.body.records.find(
-      (record) => record.$type === 'org.hypercerts.view.defs#collectionView',
-    )
-    assert(
-      collectionView?.title === 'Smoke project collection' &&
-        collectionView?.collectionType === 'project' &&
-        collectionView?.itemCount === 2,
-      'collectionView must include title, collectionType, and itemCount',
-    )
-    assert(
-      !JSON.stringify(feedPage1.body).includes('secretField') &&
-        !JSON.stringify(feedPage1.body).includes('must-not-leak'),
-      'hydrated response must not expose raw record JSON',
-    )
-
-    const feedPage2 = await callHttp(
+    await assertHydratedFeedPage2(
       server.baseUrl,
-      'getFeed certified page 2',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeed',
-      { ...skeletonRequest, cursor: feedPage1.body.cursor },
-    )
-    assert(feedPage2.status === 200, 'hydrated page 2 must return 200')
-    validateBody(feedSchema, 'getFeed page 2', feedPage2.body)
-    assert(
-      feedPage2.body.feed.length === 1 &&
-        feedPage2.body.feed[0].kind === 'update',
-      'hydrated page 2 must return the update row',
-    )
-    const updateView = feedPage2.body.records.find(
-      (record) => record.$type === 'org.hypercerts.view.defs#updateView',
-    )
-    assert(
-      updateView?.title === 'Smoke update' &&
-        updateView?.target?.uri ===
-          `at://${author}/org.hypercerts.claim.activity/activity-${suffix}`,
-      'updateView must include title and target strongRef',
-    )
-
-    const maearthParams = { $type: maearthParamsType, kinds: ['update'] }
-    const maearth = await callHttp(
-      server.baseUrl,
-      'getFeed maearth.following basic',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeed',
-      {
-        feedId: 'maearth.following',
-        viewerDid: viewer,
-        params: maearthParams,
-      },
-    )
-    assert(maearth.status === 200, 'maearth.following getFeed must return 200')
-    validateBody(feedSchema, 'getFeed maearth.following', maearth.body)
-    assert(
-      maearth.body.feed.length === 1 && maearth.body.feed[0].kind === 'update',
-      'maearth.following must return the seeded update row',
-    )
-    assert(
-      maearth.body.records.some(
-        (record) =>
-          record.$type === 'org.hypercerts.view.defs#updateView' &&
-          record.title === 'Smoke update',
-      ),
-      'maearth.following must hydrate the updateView',
-    )
-
-    const oldId = await callHttp(
-      server.baseUrl,
-      'error old feedId hypercerts',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeedSkeleton',
-      {
-        feedId: 'hypercerts',
-        viewerDid: viewer,
-        params: certifiedParams,
-      },
-    )
-    assert(
-      oldId.status === 400 && oldId.body.error === 'UnsupportedFeed',
-      'old feedId hypercerts must return 400 UnsupportedFeed',
-    )
-
-    const missingViewer = await callHttp(
-      server.baseUrl,
-      'error missing viewerDid',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeedSkeleton',
-      { feedId: 'certified.network', params: certifiedParams },
-    )
-    assert(
-      missingViewer.status === 400 &&
-        missingViewer.body.error === 'InvalidRequest' &&
-        String(missingViewer.body.message).includes('viewerDid'),
-      'missing viewerDid must return 400 InvalidRequest naming viewerDid',
-    )
-
-    const wrongParams = await callHttp(
-      server.baseUrl,
-      'error wrong params $type',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeedSkeleton',
-      {
-        feedId: 'certified.network',
-        viewerDid: viewer,
-        params: { $type: maearthParamsType },
-      },
-    )
-    assert(
-      wrongParams.status === 400 &&
-        wrongParams.body.error === 'InvalidRequest' &&
-        String(wrongParams.body.message).includes('$type'),
-      'wrong params $type must return 400 InvalidRequest',
-    )
-
-    const malformedBearer = await callHttp(
-      server.baseUrl,
-      'error malformed bearer',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeed',
+      feedSchema,
       skeletonRequest,
-      { authorization: 'Bearer not-a-jwt' },
+      feedPage1,
     )
-    assert(
-      malformedBearer.status === 401 &&
-        malformedBearer.body.error === 'AuthenticationRequired',
-      'malformed bearer must return 401 AuthenticationRequired',
-    )
-
-    const malformedCursor = await callHttp(
+    const followingParams = { $type: followingParamsType, kinds: ['update'] }
+    await assertFollowingActivityFeed(
       server.baseUrl,
-      'error malformed cursor',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeedSkeleton',
-      {
-        ...skeletonRequest,
-        cursor: 'not base64url!',
-      },
+      feedSchema,
+      followingParams,
     )
-    assert(
-      malformedCursor.status === 400 &&
-        malformedCursor.body.error === 'InvalidCursor',
-      'malformed cursor must return 400 InvalidCursor',
-    )
-
-    const otherFeedCursor = await callHttp(
+    await assertErrorResponses(
       server.baseUrl,
-      'error other-feed cursor',
-      'POST',
-      '/xrpc/org.hypercerts.view.getFeedSkeleton',
-      {
-        feedId: 'maearth.following',
-        viewerDid: viewer,
-        params: maearthParams,
-        cursor: skeletonPage1.body.cursor,
-      },
-    )
-    assert(
-      otherFeedCursor.status === 400 &&
-        otherFeedCursor.body.error === 'InvalidCursor',
-      'other-feed cursor must return 400 InvalidCursor',
+      skeletonRequest,
+      certifiedParams,
+      followingParams,
+      skeletonPage1,
     )
 
     log('SMOKE PASS')

@@ -4,7 +4,11 @@ import { buildItemView } from './item-view.js'
 import type { ViewRecordContext, ViewRecordReader } from './record-reader.js'
 import { buildRecordView } from './record-views.js'
 import { validCid } from './refs.js'
-import type { ResolvedViewFeedRequest, ViewPartyRef } from './types.js'
+import type {
+  ResolvedViewFeedRequest,
+  ViewCustomRecordViewDefinition,
+  ViewPartyRef,
+} from './types.js'
 import type {
   ViewGetFeedOutput,
   ViewItem,
@@ -47,9 +51,11 @@ const collectRecordUris = (
   const fallbacks = new Map<string, string | undefined>()
   const add = (uri: string, cid: string | undefined): void => {
     const valid = validCid(cid)
-    if (!fallbacks.has(uri)) {
-      fallbacks.set(uri, valid)
-    } else if (fallbacks.get(uri) === undefined && valid !== undefined) {
+    const existing = fallbacks.get(uri)
+    if (
+      !fallbacks.has(uri) ||
+      (existing === undefined && valid !== undefined)
+    ) {
       fallbacks.set(uri, valid)
     }
   }
@@ -103,10 +109,10 @@ export class ViewHydratedFeedService implements ViewFeedReader {
       actorDids.length === 0
         ? new Map<string, ViewActorContext>()
         : await this.actors.getByDids(actorDids)
-    const recordContexts =
+    const recordBatch =
       recordRequests.uris.length === 0
-        ? new Map<string, ViewRecordContext>()
-        : await this.records.getByUris(recordRequests.uris)
+        ? { records: new Map<string, ViewRecordContext>() }
+        : await this.readRecords(resolved, recordRequests.uris)
 
     const actors = actorDids.map((did) =>
       buildActorViewBasic(did, actorContexts.get(did)),
@@ -114,12 +120,46 @@ export class ViewHydratedFeedService implements ViewFeedReader {
     const records = recordRequests.uris.map((uri) =>
       buildRecordView(
         uri,
-        recordContexts.get(uri),
+        recordBatch.records.get(uri),
         recordRequests.fallbacks.get(uri),
         resolved.feed.recordViews,
+        recordBatch.customRecordViews,
+        recordBatch.custom?.get(uri),
       ),
     )
 
     return { feed, actors, records, ...cursor }
+  }
+
+  // A feed-owned hydrator replaces the generic record batch, not adds to it.
+  // Its failure degrades to generic records without custom views so one broken query cannot fail the page.
+  private async readRecords(
+    resolved: ResolvedViewFeedRequest,
+    uris: readonly string[],
+  ): Promise<{
+    readonly records: ReadonlyMap<string, ViewRecordContext>
+    readonly custom?: ReadonlyMap<string, unknown>
+    readonly customRecordViews?:
+      readonly ViewCustomRecordViewDefinition[] | undefined
+  }> {
+    if (resolved.feed.hydrateRecords !== undefined) {
+      try {
+        const hydration = await resolved.feed.hydrateRecords(uris)
+        return {
+          ...hydration,
+          ...(resolved.feed.customRecordViews === undefined
+            ? {}
+            : { customRecordViews: resolved.feed.customRecordViews }),
+        }
+      } catch {
+        return { records: await this.records.getByUris(uris) }
+      }
+    }
+    return {
+      records: await this.records.getByUris(uris),
+      ...(resolved.feed.customRecordViews === undefined
+        ? {}
+        : { customRecordViews: resolved.feed.customRecordViews }),
+    }
   }
 }

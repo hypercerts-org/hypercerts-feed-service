@@ -303,11 +303,11 @@ GET  /xrpc/org.hypercerts.view.describeViews
 The registered feed ids are exact strings:
 
 ```text
-certified.network
-maearth.following
+certified-network
+following-activity
 ```
 
-The retired view ids `hypercerts` and `maearth`, and any unknown id, return `UnsupportedFeed`. Legacy `org.hypercerts.feed.*` ids are unrelated to these procedures.
+The retired view ids `hypercerts`, `maearth`, `certified.network`, and `maearth.following`, and any unknown id, return `UnsupportedFeed`. Legacy `org.hypercerts.feed.*` ids are unrelated to these procedures.
 
 ### Request wrapper
 
@@ -315,9 +315,9 @@ Both POST procedures accept the same top-level wrapper:
 
 ```json
 {
-  "feedId": "certified.network",
+  "feedId": "certified-network",
   "viewerDid": "did:plc:...",
-  "params": { "$type": "org.hypercerts.view.certified#networkParams" },
+  "params": { "$type": "org.hypercerts.view.certifiedNetwork#networkParams" },
   "limit": 20,
   "cursor": "..."
 }
@@ -327,9 +327,9 @@ Both POST procedures accept the same top-level wrapper:
 - `viewerDid` is top-level. Anonymous viewer-scoped requests must provide it and it must be a valid DID. A valid service-auth bearer token makes the verified issuer the viewer; `viewerDid` may then be omitted, but if supplied it must exactly match the issuer. Both registered feeds currently require a viewer.
 - Present authorization is always verified. Malformed, expired, wrong-audience, wrong-endpoint, unresolved-issuer, or replayed tokens return `401 AuthenticationRequired` and never fall back to anonymous access.
 - `params` must be an object with the selected feed's `$type` and only that feed's accepted fields. Missing or mismatched `$type`, unknown fields, or unsupported values return `InvalidRequest` with an actionable message. `limit` defaults to 20 and is at most 50. `cursor` is opaque and feed-scoped.
-- `org.hypercerts.view.certified#networkParams` accepts `kinds` (the certified.network kinds), `trustedEvaluators` (up to 64 unique evaluator DIDs after dedupe), and `organizationQuality` (`{ allowed, includeUnrated }`). `org.hypercerts.view.maearth#followingParams` accepts `kinds` (the maearth.following kinds) and `actorDid`.
+- `org.hypercerts.view.certifiedNetwork#networkParams` accepts `kinds` (the certified-network kinds), `trustedEvaluators` (up to 64 unique evaluator DIDs after dedupe), and `organizationQuality` (`{ allowed, includeUnrated }`). `org.hypercerts.view.followingActivity#followingParams` accepts `kinds` (the following-activity kinds) and `actorDid`.
 
-`GET /xrpc/org.hypercerts.view.describeViews` returns every registered feed in registration order. Each `viewInfo` carries required `id`, `requiresViewer`, `kinds`, and `params` (`{ name, description }`), optional `description`, and `paramsType` (`org.hypercerts.view.certified#networkParams` for `certified.network` and `org.hypercerts.view.maearth#followingParams` for `maearth.following`).
+`GET /xrpc/org.hypercerts.view.describeViews` returns every registered feed in registration order. Each `viewInfo` carries required `id`, `requiresViewer`, `kinds`, `params` (`{ name, description }`), and `recordTypes`, optional `description`, and `paramsType` (`org.hypercerts.view.certifiedNetwork#networkParams` for `certified-network` and `org.hypercerts.view.followingActivity#followingParams` for `following-activity`). `recordTypes` lists the full `$type` strings of the shared and feed-owned custom record views the feed can return in `getFeed` `records[]`, including `recordViewBasic`.
 
 ### Responses
 
@@ -364,9 +364,9 @@ Both POST procedures accept the same top-level wrapper:
 ```
 
 - Rows are flat `itemView` values with refs only: `uri`, `kind`, `actor` (`accountRef`), `sortAt`, and optional `cid`, `subject`, `context`, and `createdAt`. The `feed` union is open and reserves `groupView` for future grouped-row support; this release emits item rows only. Clients must tolerate unknown future variants.
-- `getFeedSkeleton` performs one selection query and no actor or record hydration. `getFeed` performs the same one selection query plus at most one actor batch query and one record batch query, regardless of page size. Empty selected pages skip both hydration readers. Hydration resolves only refs actually emitted on the page.
+- `getFeedSkeleton` performs one selection query and no actor or record hydration. `getFeed` performs the same one selection query plus at most one actor batch query and one record batch query, regardless of page size. A feed may supply its own single-batch record hydrator that reads the records and the extra data its custom record views need instead of the generic record reader; if that hydrator fails, the service falls back to the generic record reader for the page. Empty selected pages skip both hydration readers. Hydration resolves only refs actually emitted on the page.
 - `actors` contains one `actorViewBasic` per named account DID, with optional `displayName` from a meaningful valid Certified profile within lexicon limits, optional `avatar` only for a valid `org.hypercerts.defs#uri`, and `isOrganization` from current `app.certified.actor.organization/self` presence. Handles are not exposed because this service has no handle source.
-- `records` contains one view per named record URI. When the current row exists and its collection maps to a typed view configured for the feed, the typed view is returned: `activityView`, `collectionView`, and `updateView` for `certified.network`; `updateView` for `maearth.following`. Otherwise, including missing or invalid rows, it falls back to `recordViewBasic` with the requested ref/item CID when valid. Invalid optional fields are omitted rather than failing the page.
+- `records` contains one view per named record URI. When the current row exists and its collection maps to a shared typed view configured for the feed, the typed view is returned: `activityRecordView`, `collectionRecordView`, and `updateRecordView` for `certified-network`; `updateRecordView` for `following-activity`. A feed may also configure feed-owned custom record views; each custom view is built by that feed and validated against its generated Lexicon schema before it is emitted. Otherwise, including missing or invalid rows or a missing or invalid custom view, it falls back to the shared typed view when available and then `recordViewBasic` with the requested ref/item CID when valid. Invalid optional fields are omitted rather than failing the page.
 - Records and actors are keyed by URI and DID and appear once each. Page order is `sortAt` descending, then URI descending. The cursor is unpadded base64url JSON version 1 scoped to the selected `feedId`; malformed, legacy-format, or other-feed cursors return `InvalidCursor`. No raw source record JSON is returned, and no target-record previews or recursive hydration are performed.
 - Both POST procedures validate their request and response against the generated `org.hypercerts.view.*` Lexicons. Output validation failures return `500 InternalError` without exposing internal details.
 

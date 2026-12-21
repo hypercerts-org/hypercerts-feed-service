@@ -54,6 +54,13 @@ export interface ViewActorBasic {
 export type ViewRecordSubtype =
   'activity' | 'collection' | 'update' | 'evaluation' | 'measurement'
 
+/** Feed-owned custom record view validated against the feed's lexicon schema. */
+export interface ViewCustomRecordView {
+  readonly $type: string
+  readonly uri: string
+  readonly [key: string]: unknown
+}
+
 /** Basic record display view used for every record URI fallback. */
 export interface ViewRecordBasic {
   readonly $type: 'org.hypercerts.view.defs#recordViewBasic'
@@ -67,7 +74,7 @@ export interface ViewRecordBasic {
 
 /** Typed display view of one activity record. */
 export interface ViewActivityView {
-  readonly $type: 'org.hypercerts.view.defs#activityView'
+  readonly $type: 'org.hypercerts.view.defs#activityRecordView'
   readonly uri: string
   readonly cid?: string
   readonly title: string
@@ -81,7 +88,7 @@ export interface ViewActivityView {
 
 /** Typed display view of one collection record. */
 export interface ViewCollectionView {
-  readonly $type: 'org.hypercerts.view.defs#collectionView'
+  readonly $type: 'org.hypercerts.view.defs#collectionRecordView'
   readonly uri: string
   readonly cid?: string
   readonly collectionType?: string
@@ -94,7 +101,7 @@ export interface ViewCollectionView {
 
 /** Typed display view of one update attachment record. */
 export interface ViewUpdateView {
-  readonly $type: 'org.hypercerts.view.defs#updateView'
+  readonly $type: 'org.hypercerts.view.defs#updateRecordView'
   readonly uri: string
   readonly cid?: string
   readonly title?: string
@@ -105,7 +112,11 @@ export interface ViewUpdateView {
 }
 
 export type ViewRecordView =
-  ViewRecordBasic | ViewActivityView | ViewCollectionView | ViewUpdateView
+  | ViewRecordBasic
+  | ViewActivityView
+  | ViewCollectionView
+  | ViewUpdateView
+  | ViewCustomRecordView
 
 /** Response body of org.hypercerts.view.getFeedSkeleton. */
 export interface ViewSkeletonOutput {

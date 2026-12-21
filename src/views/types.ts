@@ -1,3 +1,7 @@
+import type { Schema } from '@atproto/lex'
+
+import type { ViewRecordContext } from './record-reader.js'
+
 /** Public item kinds emitted by the org.hypercerts.view feed procedures. */
 export const VIEW_KINDS = [
   'cert',
@@ -57,6 +61,27 @@ export type SharedRecordViewType =
 export interface ViewRecordViewsConfig {
   readonly shared: readonly SharedRecordViewType[]
   readonly custom: readonly string[]
+}
+
+/** Input passed to a feed-owned custom record view builder. */
+export interface ViewCustomRecordViewInput {
+  readonly uri: string
+  readonly context: ViewRecordContext | undefined
+  readonly fallbackCid: string | undefined
+  readonly hydrated?: unknown
+}
+
+/** Result of one feed-owned record and custom-data hydration batch. */
+export interface ViewRecordHydration {
+  readonly records: ReadonlyMap<string, ViewRecordContext>
+  readonly custom?: ReadonlyMap<string, unknown>
+}
+
+/** Feed-owned custom record view variant with its builder and generated lexicon validator. */
+export interface ViewCustomRecordViewDefinition {
+  readonly $type: string
+  readonly build: (input: ViewCustomRecordViewInput) => unknown
+  readonly validate: Schema
 }
 
 /** Public parameter description used directly by describeViews. */
@@ -123,6 +148,10 @@ export interface ViewFeedMetadata {
   readonly maxLimit: number
   readonly grouping?: ViewGroupingConfig
   readonly recordViews: ViewRecordViewsConfig
+  readonly customRecordViews?: readonly ViewCustomRecordViewDefinition[]
+  readonly hydrateRecords?: (
+    uris: readonly string[],
+  ) => Promise<ViewRecordHydration>
 }
 
 /** View feed metadata and loader accepted by registry construction before parser validation. */

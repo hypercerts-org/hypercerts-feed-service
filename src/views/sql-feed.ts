@@ -78,6 +78,12 @@ export const defineSqlViewFeed = <
     ? {}
     : { grouping: definition.grouping }),
   recordViews: definition.recordViews,
+  ...(definition.customRecordViews === undefined
+    ? {}
+    : { customRecordViews: definition.customRecordViews }),
+  ...(definition.hydrateRecords === undefined
+    ? {}
+    : { hydrateRecords: definition.hydrateRecords }),
   parseParams: definition.parseParams,
   async loadPage(request): Promise<ViewFeedPage> {
     const cursor = decodeCursor(definition.id, request.cursor, viewRowCursor)

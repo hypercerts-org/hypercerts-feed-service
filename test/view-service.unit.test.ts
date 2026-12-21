@@ -16,6 +16,7 @@ import {
   CERTIFIED_NETWORK_FEED_ID,
   CERTIFIED_NETWORK_PARAMS_TYPE,
   createCertifiedNetworkFeed,
+  type CertifiedNetworkViewParams,
   type CertifiedNetworkViewQueryRow,
 } from '../views/certified-network/config.js'
 
@@ -29,6 +30,9 @@ const sortValue = '2026-07-21T10:00:00.000000Z'
 const createdAt = '2026-07-21T10:00:00.000Z'
 
 const emptyParams: NormalizedViewParams = {
+  kinds: [],
+}
+const certifiedParams: CertifiedNetworkViewParams = {
   kinds: [],
   trustedEvaluators: [],
 }
@@ -86,9 +90,9 @@ const resolvedFor = (
     recordViews: {
       shared: [
         'recordViewBasic',
-        'activityView',
-        'collectionView',
-        'updateView',
+        'activityRecordView',
+        'collectionRecordView',
+        'updateRecordView',
       ],
       custom: [],
     },
@@ -269,7 +273,7 @@ describe('view feed-scoped cursors', () => {
 
     const first = await feed.loadPage({
       viewerDid,
-      params: emptyParams,
+      params: certifiedParams,
       limit: 2,
     })
     expect(first.rows.map((row) => row.uri)).toEqual([
@@ -283,7 +287,7 @@ describe('view feed-scoped cursors', () => {
 
     const second = await feed.loadPage({
       viewerDid,
-      params: emptyParams,
+      params: certifiedParams,
       limit: 2,
       ...(first.cursor === undefined ? {} : { cursor: first.cursor }),
     })
@@ -310,11 +314,11 @@ describe('view feed-scoped cursors', () => {
   it.each([
     ['malformed base64url', 'not base64url!'],
     [
-      'legacy feed cursor',
+      'interim feed cursor',
       Buffer.from(
         JSON.stringify({
           version: 1,
-          feedId: 'org.hypercerts.view.certified#hypercertsFeed',
+          feedId: 'certified.network',
           value: { value: sortValue, uri: targetUri },
         }),
       ).toString('base64url'),
@@ -335,7 +339,7 @@ describe('view feed-scoped cursors', () => {
       Buffer.from(
         JSON.stringify({
           version: 1,
-          feedId: 'maearth.following',
+          feedId: 'following-activity',
           value: { value: sortValue, uri: targetUri },
         }),
       ).toString('base64url'),
@@ -348,7 +352,7 @@ describe('view feed-scoped cursors', () => {
     try {
       await feed.loadPage({
         viewerDid,
-        params: emptyParams,
+        params: certifiedParams,
         limit: 2,
         cursor,
       })
