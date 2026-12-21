@@ -1,0 +1,89 @@
+{
+  "lexicon": 1,
+  "id": "org.hypercerts.view.getFeedSkeleton",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Builds an ordered feed page for a registered feed without display views. The caller hydrates the referenced accounts and records itself. Authentication is optional: a verified service-auth issuer is the viewer; anonymous viewer-scoped requests must provide viewerDid, and a supplied viewerDid must match a verified issuer.",
+      "errors": [
+        {
+          "name": "InvalidRequest",
+          "description": "The request or the selected feed's parameters are malformed or semantically invalid."
+        },
+        {
+          "name": "UnsupportedFeed",
+          "description": "The requested feed identifier is not registered by this service."
+        },
+        {
+          "name": "InvalidCursor",
+          "description": "The cursor is invalid or incompatible with the selected feed."
+        },
+        {
+          "name": "InternalError",
+          "description": "The service encountered an internal error."
+        }
+      ],
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["feedId"],
+          "properties": {
+            "feedId": {
+              "type": "string",
+              "maxLength": 512,
+              "description": "Identifier of the registered feed to execute. Unknown identifiers return UnsupportedFeed."
+            },
+            "viewerDid": {
+              "type": "string",
+              "format": "did",
+              "maxLength": 256,
+              "description": "Viewer DID. Anonymous viewer-scoped requests must provide it; authenticated requests use the verified service-auth issuer and may omit it, but a supplied value must match the issuer."
+            },
+            "params": {
+              "type": "union",
+              "closed": false,
+              "refs": [],
+              "description": "Feed-owned parameters. When supplied, params must carry a feed-owned $type from the selected feed's lexicon; the shared contract defines no params shape."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Maximum number of feed rows to return. The selected feed determines the default and may enforce a lower maximum."
+            },
+            "cursor": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "Opaque cursor returned by a previous request for this feed."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "description": "Returns ordered feed rows without display views and an optional cursor for the next page.",
+          "type": "object",
+          "required": ["feed"],
+          "properties": {
+            "feed": {
+              "type": "array",
+              "items": {
+                "type": "union",
+                "closed": false,
+                "refs": ["org.hypercerts.view.defs#itemView"]
+              },
+              "description": "Ordered feed rows without display views. Each row is an item today; clients must tolerate unknown future $type values."
+            },
+            "cursor": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "Cursor for the next page. Omitted when no later page is known."
+            }
+          }
+        }
+      }
+    }
+  }
+}
