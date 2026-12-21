@@ -77,3 +77,8 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Run views sandbox smoke test
+        env:
+          SMOKE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hypercerts_feed_test
+        run: npm run smoke:views

@@ -1,6 +1,6 @@
 # Hypercerts Feed Service
 
-A read-only service that serves Hypercerts activity feeds over XRPC. It reads the current records and labels that HappyView indexes into PostgreSQL, picks and orders the items for a viewer, and returns them as a feed page.
+A read-only service that serves Hypercerts activity feeds over XRPC. It reads the current records, labels, and record references that HappyView indexes into PostgreSQL, picks and orders the items for a viewer, and returns them as a feed page or typed view feed.
 
 It does not ingest or write records, call PDS or AppView APIs, or keep history. Results reflect HappyView's current data.
 
@@ -14,23 +14,36 @@ It does not ingest or write records, call PDS or AppView APIs, or keep history. 
 
 ## Endpoints
 
-| Route                                            | Purpose                                                                                                                                                                       |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /xrpc/org.hypercerts.feed.getFeedSkeleton` | Ordered page of source record AT-URIs, for clients that hydrate records themselves                                                                                            |
-| `POST /xrpc/org.hypercerts.feed.getFeed`         | The same page with a feed-specific view per item. Invalid records are dropped, so a page can be short or empty and still have a cursor; keep paging while a cursor is present |
-| `GET /`                                          | Short JSON description of the service                                                                                                                                         |
-| `GET /.well-known/did.json`                      | DID document when `SERVICE_DID` is a `did:web`                                                                                                                                |
-| `GET /health`, `GET /ready`                      | Liveness and database readiness (keep private)                                                                                                                                |
+| Route                                            | Purpose                                                                                                                                                                                    |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /xrpc/org.hypercerts.feed.getFeedSkeleton` | Legacy feed: ordered page of source record AT-URIs, for clients that hydrate records themselves                                                                                            |
+| `POST /xrpc/org.hypercerts.feed.getFeed`         | Legacy feed: the same page with a feed-specific view per item. Invalid records are dropped, so a page can be short or empty and still have a cursor; keep paging while a cursor is present |
+| `POST /xrpc/org.hypercerts.view.getFeedSkeleton` | View feed: ordered `itemView`/`groupView` rows without display hydration                                                                                                                   |
+| `POST /xrpc/org.hypercerts.view.getFeed`         | View feed: the same rows plus page-level `actors` and `records` display views                                                                                                              |
+| `GET /xrpc/org.hypercerts.view.describeViews`    | Public list of registered view feeds, accepted kinds, params, and params `$type`                                                                                                           |
+| `GET /`                                          | Short JSON description of the service                                                                                                                                                      |
+| `GET /.well-known/did.json`                      | DID document when `SERVICE_DID` is a `did:web`                                                                                                                                             |
+| `GET /health`, `GET /ready`                      | Liveness and database readiness (keep private)                                                                                                                                             |
 
-Both feed procedures take the same JSON body:
+The legacy feed procedures take the same JSON body:
 
 ```json
 { "feedId": "...", "params": { "$type": "..." }, "limit": 20, "cursor": "..." }
 ```
 
-Callers can be anonymous (they must then send `params.viewerDid`) or use AT Protocol service auth, where the verified token issuer is the viewer. Send a returned `cursor` back at the top level to get the next page.
+Legacy callers can be anonymous (they must then send `params.viewerDid`) or use AT Protocol service auth, where the verified token issuer is the viewer. Send a returned `cursor` back at the top level to get the next page.
 
 ## Feeds
+
+### View feeds (`org.hypercerts.view.*`)
+
+Registered feed ids: `certified.network` and `maearth.following`. The legacy `org.hypercerts.feed.*` feeds below are unchanged and use different ids and wrappers.
+
+Both view POST procedures take `{ feedId, viewerDid?, params?, limit?, cursor? }` with `viewerDid` at the top level. Service auth is optional; a verified token issuer is the viewer, and a supplied `viewerDid` must match it. Anonymous requests to viewer-scoped feeds must send a valid `viewerDid` (both registered view feeds currently require a viewer).
+
+`params` carries a feed-owned `$type` and only that feed's fields: `org.hypercerts.view.certified#networkParams` (`kinds`, `trustedEvaluators`, `organizationQuality`) or `org.hypercerts.view.maearth#followingParams` (`kinds`, `actorDid`). Kinds are deduplicated before the 16-kind cap, evaluators before the 64-DID cap, and `limit` is 1–50 (default 20). `describeViews` is public, requires no authentication, and reads no feed data.
+
+`getFeed` returns flat `itemView`/`groupView` rows plus page-level `actors` and `records`. Grouped rows cap `actors`/`subjects` at 10 distinct refs while keeping the exact `count`. Record views include `recordViewBasic`, `activityView`, `collectionView`, and `updateView`; `maearth.following` also emits `org.hypercerts.view.maearth#engagementView` with current like, repost, and direct-reply counts from HappyView's `happyview_record_refs`. `getFeedSkeleton` returns the same rows and cursor without hydration. Full request rules, shapes, grouping, caps, fallback behavior, and errors: [docs/api.md](docs/api.md).
 
 ### Hypercerts feed
 
@@ -161,6 +174,7 @@ npm run lint
 npm run check
 npm test
 npm run build
+SMOKE_DATABASE_URL='postgresql://...' npm run smoke:views   # after build; disposable DB
 ```
 
 Integration tests need a disposable PostgreSQL database: `TEST_DATABASE_URL='postgresql://...' npm run test:integration`. See [docs/development.md](docs/development.md).

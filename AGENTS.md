@@ -2,16 +2,19 @@
 
 ## Read this first
 
-This repository is a standalone, read-only TypeScript service exposing two POST procedures with optional AT Protocol service authentication:
+This repository is a standalone, read-only TypeScript service exposing legacy generic feed procedures and typed view feed procedures with optional AT Protocol service authentication:
 
 ```text
-org.hypercerts.feed.getFeedSkeleton
-org.hypercerts.feed.getFeed
+POST org.hypercerts.feed.getFeedSkeleton
+POST org.hypercerts.feed.getFeed
+POST org.hypercerts.view.getFeedSkeleton
+POST org.hypercerts.view.getFeed
+GET  org.hypercerts.view.describeViews
 ```
 
-The skeleton returns URI-only generic feed subjects. The hydrated endpoint returns generic feed entries with validated feed-specific views and actor summaries. HappyView is the database owner. The service reads its current PostgreSQL state directly; it does not ingest, write records, own migrations, cache feed results across requests, call HappyView/PDS/AppView APIs, download blobs, hydrate target records, or provide immutable history. Optional service auth verifies the issuer's `#atproto` signing key, audience, expiry, endpoint binding, and DID document over a bounded secure resolver; the verified issuer, never the body, supplies an authenticated viewer. It retains only bounded, process-local replay-protection state through the JWT `jti`; that state is not a feed-result cache.
+The legacy procedures return URI-only generic feed subjects from the skeleton and generic feed entries with validated feed-specific views and actor summaries from the hydrated endpoint. The view procedures serve the typed `org.hypercerts.view.*` contract from per-feed folders: registered `certified.network` and `maearth.following`, flat `itemView`/`groupView` rows, optional page-level `actors` and `records` hydration, typed record views, and MaEarth `engagementView` counts. `describeViews` is public and lists the same registry without authentication or feed data queries. HappyView is the database owner. The service reads its current PostgreSQL state directly; it does not ingest, write records, own migrations, cache feed results across requests, call HappyView/PDS/AppView APIs, download blobs, hydrate target records, or provide immutable history. Optional service auth verifies the issuer's `#atproto` signing key, audience, expiry, endpoint binding, and DID document over a bounded secure resolver; the verified issuer, never the body, supplies an authenticated viewer. It retains only bounded, process-local replay-protection state through the JWT `jti` (shared by legacy and view procedures); that state is not a feed-result cache.
 
-**Experimental MaEarth carve-out.** When `MAEARTH_FEED_ENABLED=true` (default off) the service also registers `org.hypercerts.feed.defs#maearthFeed` (`src/feed/maearth.ts`, `src/feed/maearth-query.sql`, the MaEarth section of `docs/api.md`). It is the only feed that exposes its effective sort timestamp, and its `getFeed` entries carry a metadata-only `maearthFeedView` (`kind`, `createdAt`, the item record's optional `cid` and author `actorDid`, and exactly the optional target for its kind: `repostedPostUri`, `followedProjectUri` or `followedDid`) instead of a hydrated view, with no identity batch. It also hides rows whose effective timestamp is later than the database's statement time plus five minutes (excluded, never re-dated); the Hypercerts feed has no such cutoff. Its skeleton stays URI-only. Every invariant below that mentions timestamp exposure, views, hydration or "classification metadata" describes the Hypercerts feed unless it says otherwise. MaEarth does not relax read-only, one-statement, cursor, or error-safety rules. Its only reads beyond the selected records are primary-key lookups of `org.hypercerts.collection` records, in the same statement: the viewer's followed projects (to resolve scope) and the collections named by followed accounts' entity follows (to check they are projects); it never reads repost targets or post subjects, and it hydrates nothing. Do not "fix" MaEarth toward the Hypercerts shape, or the reverse, without updating both documents.
+**Legacy MaEarth carve-out.** When `MAEARTH_FEED_ENABLED=true` (default off) the service also registers the legacy `org.hypercerts.feed.defs#maearthFeed` under the `org.hypercerts.feed.*` procedures (`src/feed/maearth.ts`, `src/feed/maearth-query.sql`, the MaEarth section of `docs/api.md`). It is the only legacy feed that exposes its effective sort timestamp, and its `getFeed` entries carry a metadata-only `maearthFeedView` (`kind`, `createdAt`, the item record's optional `cid` and author `actorDid`, and exactly the optional target for its kind: `repostedPostUri`, `followedProjectUri` or `followedDid`) instead of a hydrated view, with no identity batch. It also hides rows whose effective timestamp is later than the database's statement time plus five minutes (excluded, never re-dated); the legacy Hypercerts feed has no such cutoff. Its skeleton stays URI-only. Every legacy invariant below that mentions timestamp exposure, views, hydration or "classification metadata" describes the legacy Hypercerts feed unless it says otherwise. MaEarth does not relax read-only, one-statement, cursor, or error-safety rules. Its only reads beyond the selected records are primary-key lookups of `org.hypercerts.collection` records, in the same statement: the viewer's followed projects (to resolve scope) and the collections named by followed accounts' entity follows (to check they are projects); it never reads repost targets or post subjects, and it hydrates nothing. Do not "fix" MaEarth toward the Hypercerts shape, or the reverse, without updating both documents. The `maearth.following` view feed is a separate always-registered view feed (`views/maearth-following/`) governed by the Views invariants below; it is not gated by `MAEARTH_FEED_ENABLED`, exposes `itemView.sortAt`/`createdAt` and `engagementView`, not `maearthFeedView`, and does not reuse this legacy carve-out.
 
 Use **npm**, not pnpm. `package-lock.json` is authoritative. Node.js 22.19+ is supported; CI and Docker use Node.js 24. PostgreSQL 16+ is required.
 
@@ -23,13 +26,14 @@ Before changing feed behavior, read together:
 - `test/feed.integration.test.ts` — cross-table, source-mode, and pagination invariants
 - `docs/database-contract.md` — HappyView schema, current-state, and label-projection contract
 - for the MaEarth feed, in addition to the shared `src/feed/registry.ts` and `src/feed/sql-feed.ts`: `src/feed/maearth-query.sql`, `src/feed/maearth.ts`, `test/maearth.integration.test.ts`, and the MaEarth section of `docs/api.md`
+- for view feed behavior: `lexicons/org/hypercerts/view/**/*.json`, `views/<feed>/{config.ts,query.sql,lexicon.json}`, `src/views/{registry,request,params,sql-feed,grouping,service,actor-reader,record-reader,engagement-reader,record-views,actor-views,view-types}.ts`, `src/api/view-*.ts`, `test/view-*.test.ts`, `scripts/smoke-views.mjs`, and the View feeds section of `docs/api.md`
 
 ## Commands
 
 ```bash
 npm install                    # local setup; use npm ci for a clean reproducible install
-npm run dev                    # watch TypeScript and src/feed/feed-query.sql
-npm run codegen                # regenerate ignored Lexicon TypeScript
+npm run dev                    # watch TypeScript and all feed SQL (src/feed/*.sql, views/*/query.sql)
+npm run codegen                # regenerate ignored Lexicon TypeScript from shared view and views/<feed>/lexicon.json files
 npm run lint                   # codegen via prelint, then strict typed ESLint
 npm run lint:fix               # apply ESLint autofixes
 npm run format                 # format maintained TS/MJS/MD/YAML/JSON files
@@ -38,7 +42,7 @@ npm run changeset              # add a versioned release-note fragment
 npm run changeset:empty        # add a no-version-bump fragment
 npm run check                  # strict TypeScript check
 npm test                       # unit tests; equivalent to npm run test:unit
-npm run build                  # codegen, compile, copy SQL, smoke-load production adapters
+npm run build                  # codegen, compile to dist/src, copy SQL, smoke-load production adapters
 npm run smoke:views            # after build; HTTP smoke against SMOKE_DATABASE_URL disposable DB
 ```
 
@@ -54,12 +58,14 @@ To test against an isolated database already migrated with HappyView's schema:
 TEST_DATABASE_URL='postgresql://...' npm run test:integration:happyview
 ```
 
-Never target a shared, staging, or production database. The suite creates contractual tables and rows but does not drop or truncate existing tables. `test:integration:happyview` requires `psql`, checks the HappyView columns used by the service, then runs the behavior suite. The suite writes synthetic records and labels and does not apply migrations. It does not test real record or label ingestion; never target a shared, staging, or production database.
+Never target a shared, staging, or production database. The suite creates contractual tables and rows but does not drop or truncate existing tables. `test:integration:happyview` requires `psql`, checks the HappyView columns used by the service (including `happyview_record_refs`, its primary key, and its `(target_uri, collection)` index), then runs the behavior suite. The suite writes synthetic records and labels and does not apply migrations. It does not test real record or label ingestion; never target a shared, staging, or production database.
+
+`npm run smoke:views` boots the built `dist/src/server.js` against a disposable PostgreSQL 16+ database in `SMOKE_DATABASE_URL`, creates minimal HappyView tables if absent, seeds synthetic records, exercises `describeViews`, `getFeed`, `getFeedSkeleton`, grouping, typed/engagement views, cursors, and errors over HTTP, then cleans seeded rows. Never point it at a shared, staging, or production database.
 
 CI and exact-commit release validation run:
 
 ```text
-npm ci -> npm run codegen -> npm run lint -> npm run format:check -> npm run check -> npm test -> npm run test:integration -> npm run build
+npm ci -> npm run codegen -> npm run lint -> npm run format:check -> npm run check -> npm test -> npm run test:integration -> npm run build -> npm run smoke:views
 ```
 
 `npm run lint` also regenerates ignored Lexicon TypeScript through its `prelint` hook, so typed lint works from a fresh checkout. ESLint prohibits inline configuration (including disable comments) globally and bans `@ts-expect-error`, `@ts-ignore`, and `@ts-nocheck` in maintained TypeScript. ESLint excludes generated Lexicons, build output, coverage, dependencies, pinned external Lexicons, and release changelogs. Prettier formats maintained TypeScript, MJS, Markdown, YAML, project configs, and project-owned feed Lexicons; `.prettierignore` excludes generated output, external pinned Lexicons, the lockfile, and release changelogs. SQL, Bruno `.bru`, shell, Dockerfile, and environment files are not formatted by these commands.
@@ -97,9 +103,23 @@ src/server.ts
   -> buildActorSummary() / buildFeedItemView()
 ```
 
+View feed call stack:
+
+```text
+src/server.ts
+  -> src/app.ts
+  -> src/api/view-get-feed-skeleton.ts / view-get-feed.ts / view-describe-views.ts
+  -> ViewFeedSkeletonService / ViewHydratedFeedService
+  -> ViewFeedRegistry.loadPage(request)
+  -> registered views/<feed>/config.ts + views/<feed>/query.sql
+  -> groupViewFeedRows() (grouped feeds)
+  -> ViewActorReader + ViewRecordReader or ViewEngagementReader (getFeed only)
+  -> generated org.hypercerts.view.* output validation
+```
+
 Ownership:
 
-- `src/server.ts` is the composition root. It creates the registered Hypercerts feed, one shared registry, separate endpoint services, one identity adapter, and the configured optional service-auth verifier; that verifier owns one replay map shared by both endpoints; it also owns listener settings, initial readiness, and graceful shutdown.
+- `src/server.ts` is the composition root. It creates the registered Hypercerts feed, one legacy feed registry, separate legacy endpoint services, one identity adapter, the registered view feed registry (`certified.network`, `maearth.following`), view skeleton/hydrated services with actor/record/engagement adapters, and the configured optional service-auth verifier; that verifier owns one replay map shared by legacy and view procedures; it also owns listener settings, initial readiness, and graceful shutdown.
 - `src/app.ts` is the fetch-compatible boundary. It owns fixed route metadata, POST enforcement, the 64 KiB body limit, malformed JSON, routed validation messages, and bounded request metrics.
 - `src/api/get-feed-skeleton.ts` and `src/api/get-feed.ts` register the procedures, run generated output validation inside the error boundary, and translate expected `FeedError` values.
 - `src/feed/service.ts` projects registry-selected metadata rows into the public skeleton. It does not own dispatch, cursor, or pagination policy.
@@ -112,6 +132,15 @@ Ownership:
 - `src/hydration/service.ts` directly coordinates source validation, omission of invalid selected sources, DID discovery, at most one identity batch, identity projection, total view construction, and output ordering. It must not call the public skeleton service.
 - `src/hydration/identity.ts` owns the batched current Certified-profile query and returns one context per requested DID.
 - `src/hydration/validation.ts` owns strict source/profile validation. `src/hydration/views.ts` owns pure identity precedence and kind-specific view construction. Neither performs I/O.
+- `views/<feed>/` owns one feed's id, description, `requiresViewer`, accepted params/kinds, grouping config, record views, feed lexicon (`lexicon.json`), fixed SQL bind order, row mapping, and `query.sql`. Fixed mapping: `certified.network` -> `views/certified-network`, `maearth.following` -> `views/maearth-following`.
+- `src/views/registry.ts` owns exact view `feedId` dispatch, registration order, duplicate/parser construction invariants, and `describeViews` projection from the same registrations.
+- `src/views/request.ts` and `src/views/params.ts` own the top-level view wrapper, viewer resolution (anonymous `viewerDid` versus verified service-auth issuer and mismatch), feed-owned `$type`/field validation, dedupe-before-cap limits, and feed limit bounds. Feed configs own their generated params lexicon validation.
+- `src/views/sql-feed.ts` and `src/views/grouping.ts` own feed-scoped cursor decode/encode, one query execution, flat/grouped row pagination, complete-group page boundaries, scan budgets, exact counts, and capped newest-first ref arrays.
+- `src/views/service.ts` owns view hydration orchestration: empty-page skip, actor/record ref collection from emitted rows/capped group arrays, at most one actor batch plus one record batch (or one combined engagement batch), and fallback view construction.
+- `src/views/actor-reader.ts`, `record-reader.ts`, `engagement-reader.ts`, `actor-views.ts`, `record-views.ts`, `item-view.ts`, `refs.ts`, and `view-types.ts` own the bounded current-state hydration queries, typed record views (`recordViewBasic`, `activityView`, `collectionView`, `updateView`, and feed-owned `engagementView`), ref validation, and generated view output types.
+- `src/api/view-get-feed-skeleton.ts`, `view-get-feed.ts`, `view-describe-views.ts`, and `view-procedure.ts` register the new procedures, run generated output validation inside the error boundary, translate expected `FeedError` values, and pass the shared optional service-auth credentials.
+- `scripts/codegen.mjs` and `scripts/view-lexicon-discovery.mjs` discover shared `lexicons/org/hypercerts/view/*.json` and per-feed `views/*/lexicon.json`, reject duplicate lexicon ids, stage fragments from pinned `@hypercerts-org/lexicon`, and emit ignored `src/lexicons/`. Duplicate feed ids are rejected separately by `ViewFeedRegistry` construction and `scripts/check-build.mjs` at build, not by codegen. `scripts/copy-sql.mjs` copies legacy and view SQL beside compiled output; `scripts/check-build.mjs` smoke-loads every production adapter and validates registered view ids.
+- `scripts/smoke-views.mjs` owns the sandbox HTTP smoke against `SMOKE_DATABASE_URL`.
 - `src/database.ts` is the only PostgreSQL pool owner.
 - `src/metrics.ts` owns an isolated Prometheus registry with bounded labels.
 
@@ -128,8 +157,12 @@ Test at the narrowest owner:
 - hydrated-router tests assert feedId dispatch;
 - identity tests fake its query executor;
 - validation and views use pure fixture tests;
+- view registry/request/params tests assert exact ids, ordering, viewer/auth/params/caps, and `describeViews`;
+- view grouping tests assert anchors, caps, hour buckets, page boundaries, scan-budget fallback, and cursor positions;
+- view service/hydration tests fake actor, record, and engagement readers and assert batch counts, emitted-ref hydration, typed/engagement views, and fallbacks;
+- view app/procedure tests fake view readers and assert HTTP validation, auth, statuses, cursors, and `describeViews`;
 - Lexicon tests inspect committed JSON and generated parsers;
-- PostgreSQL integration tests own SQL, schema, cross-table, source-mode, and pagination behavior.
+- PostgreSQL integration tests own SQL, schema, cross-table, source-mode, pagination, grouping, and engagement-count behavior.
 
 ## Release workflow
 
@@ -139,15 +172,28 @@ Changesets creates or updates the `changeset-release/main` Release pull request 
 
 ## Canonical and generated files
 
-- Project-owned `lexicons/org/hypercerts/feed/**/*.json` is the public wire contract. Active external Lexicon dependencies are pinned by `lexicons.json`; refresh them only through `lex install`. `lexicons/app/bsky/actor/profile.json` is preserved locally but is no longer an active dependency or used by identity hydration.
+- Project-owned `lexicons/org/hypercerts/feed/**/*.json` is the legacy public wire contract; `lexicons/org/hypercerts/view/{defs,getFeed,getFeedSkeleton,describeViews}.json` is the shared view wire contract; each `views/<feed>/lexicon.json` owns that feed's params type and custom record views. Active external Lexicon dependencies are pinned by `lexicons.json`; refresh them only through `lex install`. `lexicons/app/bsky/actor/profile.json` is preserved locally but is no longer an active dependency or used by identity hydration.
 - `src/lexicons/` is generated and ignored. Never hand-edit or commit it.
-- `src/feed/feed-query.sql` is the canonical feed statement.
+- `src/feed/feed-query.sql` is the canonical legacy Hypercerts statement; `views/<feed>/query.sql` are the canonical view feed statements.
 - `dist/` and `coverage/` are generated and ignored.
-- `npm run build` must copy the legacy feed SQL beside `dist/src/feed/query.js` and each `views/<feed>/query.sql` beside its compiled `dist/views/<feed>/config.js`, then smoke-load every production adapter without starting the server.
+- `npm run build` must compile to `dist/src/` (start entrypoint `dist/src/server.js`), copy the legacy feed SQL beside `dist/src/feed/query.js` and each `views/<feed>/query.sql` beside its compiled `dist/views/<feed>/config.js`, then smoke-load every production adapter without starting the server.
 
 The current `@atproto/lex` generator emits explicit `l.typedObject<T>` and `l.record<Key, T>` calls whose optional fields are incompatible with this repository's `exactOptionalPropertyTypes: true`. `npm run codegen` therefore runs `scripts/fix-generated-feed-defs.mjs`, which removes only those explicit schema generics from ignored generated definitions. It does not change Lexicon JSON or runtime validators. Keep the workaround narrow. Remove the script and package-script hook only after an upstream generator version supports exact optional properties and `npm run check`, parser contract tests, and `npm run build` pass without it.
 
 A request, response, event kind, view, or public-error change normally requires coordinated updates to Lexicon JSON, domain types, service behavior, tests, and README. A schema-dependent change normally requires SQL, bind mapping, integration-test, and database-contract updates.
+
+## Views feed invariants
+
+- Legacy `org.hypercerts.feed.*` procedures, SQL, schemas, hydrators, and behavior remain unchanged. The view procedures are `POST org.hypercerts.view.getFeed`, `POST org.hypercerts.view.getFeedSkeleton`, and public `GET org.hypercerts.view.describeViews`.
+- Registered view ids are exact strings `certified.network` and `maearth.following`; unknown and retired ids return `UnsupportedFeed`. `describeViews` takes no auth and runs no feed data query, returns registration order, and exposes required `id`, `requiresViewer`, `kinds`, `params` (`{ name, description }`, name excluding `$type`), optional `description`, and optional `paramsType` with the full feed params `$type` string.
+- View POST request wrappers are top-level `{ feedId, viewerDid?, params?, limit?, cursor? }`. Both registered feeds currently require a viewer. Anonymous viewer-scoped requests require a valid `viewerDid`; a verified service-auth bearer supplies the viewer, and a supplied `viewerDid` must exactly match the issuer. Malformed/missing/mismatched viewer values return `400 InvalidRequest`; any present invalid bearer returns `401 AuthenticationRequired` and never falls back to anonymous. The service-auth verifier and bounded replay map are shared with legacy procedures.
+- View `params` must be an object carrying the selected feed's owned `$type` and only accepted fields. Missing/mismatched `$type`, unknown fields, missing required nested fields, non-object `organizationQuality`, and malformed request shapes return `400 InvalidRequest`; accepted-field parser failures, including wrong-typed field values, unsupported values, invalid `actorDid`, and exceeded caps, return `422 InvalidRequest`. Feed params types are `org.hypercerts.view.certified#networkParams` and `org.hypercerts.view.maearth#followingParams`. Deduplicate lists before caps: 16 kinds and 64 trusted evaluators; `limit` defaults to 20, the generated input schema requires an integer from 1 through 100 (non-integer, below 1, or above 100 returns `400 InvalidRequest`), and the feed resolver rejects 51–100 with `422 InvalidRequest`. Clients should rely on `InvalidRequest` plus the actionable message rather than the exact 400/422 split. View cursors are unpadded base64url JSON version 1 scoped to the selected feed id and encode the last consumed underlying item position.
+- View rows are flat `itemView`/`groupView` values with refs only (`accountRef`/`recordRef`). `itemView` requires `uri`, `kind`, `actor`, `sortAt` and allows optional `cid`, `subject`, `context`, `createdAt`. `groupView` requires `kind`, exact `count`, `actors`, `sortAt` and allows optional `anchor` (`actor`/`subject`; service emits it for anchored groups), `subjects`, `from`. Groups are one level deep with no overlap; every item appears in exactly one row per page; a group counts as one toward `limit`.
+- Grouping is feed config over consecutive runs keyed by kind, UTC hour bucket of `sortAt`, and anchor ref. `anchor=actor` holds one shared actor ref and varying subjects; `anchor=subject` holds one shared subject ref and varying actors; missing subject falls back to `itemView`. `actors`/`subjects` are distinct by ref identity, newest first, capped at 10 refs while `count` stays exact. Defaults: max group size 200 (a closed group starts a new group on the same key), max scan 2000 raw rows. At a page boundary keep scanning until the last group is proven complete (key change, group-size cap, or end-of-stream); if the scan budget is reached with an open trailing group, drop that incomplete group and keep the cursor at the last complete row so no page splits a group.
+- `getFeedSkeleton` runs one selection query and no hydration. `getFeed` runs the same selection plus at most two hydration batches independent of page size: one actor batch and one record batch; `maearth.following` replaces the record batch with one combined record-and-engagement-count query. Empty selected pages skip hydration; non-empty pages with missing/invalid record rows still run the batches and return fallback views. Hydration resolves only refs emitted in final rows and capped group arrays; never hydrate hidden grouped item URIs or refs beyond the cap, and never issue gap-fill queries.
+- `actors` holds one `actorViewBasic` per named DID (optional display name/avatar from valid current Certified profile; `isOrganization` from current organization record presence; no handles/Bluesky fallback). `records` holds one view per named record URI. `certified.network` emits `activityView`, `collectionView`, or `updateView` when configured and valid, otherwise `recordViewBasic` fallback with valid requested/ref CID. Shared record views never carry counts; no `include` option exists, and removed old record-view and external-party variants stay absent from the view contract.
+- `maearth.following` adds feed-owned `org.hypercerts.view.maearth#engagementView` as its configured custom record view. When the combined batch succeeds, every named URI gets one view with explicit counts (`0` only when no current refs match; an individual count is omitted only when unavailable). Likes/reposts count distinct source accounts whose current record `subject.uri` matches; replies count distinct current direct comment records whose `subjects` array names the target. Counts are current `happyview_record_refs` state, not snapshots/history, and have no per-URI SQL limit; malformed source JSON is absent. A missing target record row can still have non-zero ref counts, while its CID comes only from valid requested/ref fallback. If counts or the combined batch are unavailable, counts are omitted and URIs fall back to configured shared views (`updateView`/`recordViewBasic`); a failed combined batch falls back to `recordViewBasic` with valid requested/ref CIDs and no extra query.
+- View input/output validation uses generated `org.hypercerts.view.*` Lexicons; output validation failures return `500 InternalError` without internal details. No old parallel view implementation, per-feed legacy view lexicon, shared old view params, old group fields, old view ids, or shared count fields remain.
 
 ## Feed and hydration invariants
 
@@ -181,9 +227,9 @@ Preserve these unless the public contract is intentionally revised and documente
 
 ## Database and operational safety
 
-HappyView owns `happyview_records`, `happyview_labels`, their migrations, and indexes. This repository must not apply migrations, create indexes, refresh materialized views, or write cursor state. Parameterize every caller-controlled SQL value. Index changes belong in HappyView and require production-shaped `EXPLAIN (ANALYZE, BUFFERS)` evidence.
+HappyView owns `happyview_records`, `happyview_labels`, `happyview_record_refs`, their migrations, and indexes. This repository must not apply migrations, create indexes, refresh materialized views, or write cursor state. Parameterize every caller-controlled SQL value. Index changes belong in HappyView and require production-shaped `EXPLAIN (ANALYZE, BUFFERS)` evidence; the engagement count query relies on the `happyview_record_refs` `(target_uri, collection)` index.
 
-Use a deployment role with `SELECT` only. `default_transaction_read_only=on` is defense in depth, not a grant replacement.
+Use a deployment role with `SELECT` only on all three runtime tables. `default_transaction_read_only=on` is defense in depth, not a grant replacement.
 
 `GET /ready` checks reachability, PostgreSQL 16 safe JSON/timestamp input-validation support, and read-only session state. It intentionally does not verify HappyView tables, migration completeness, labeler subscription health, label completeness, or ingestion freshness. `GET /health` is process liveness only.
 
@@ -195,7 +241,7 @@ Rate limiting belongs at the gateway. Keep `/health` and `/ready` private.
 
 ## MVP exclusions
 
-Do not add ingestion, writes, stronger authentication modes, feed-result caching across requests, immutable history, HappyView/PDS/AppView API calls, blob downloads/proxying, target-record reads, target previews, recursive/detail hydration, activity-label hydration, preference persistence, or migrations/indexes. Service-auth verification is limited to the maintained AT Protocol verifier and the bounded DID-resolution boundary described above; retain only bounded, process-local replay-protection state through the JWT `jti`, and never log authorization credentials, JWTs, or claims.
+Do not add ingestion, writes, stronger authentication modes, feed-result caching across requests, immutable history, HappyView/PDS/AppView API calls, blob downloads/proxying, target-record reads, target previews, recursive/detail hydration, activity-label hydration, preference persistence, migrations/indexes, a parallel old view implementation, or count history/backfill. Service-auth verification is limited to the maintained AT Protocol verifier and the bounded DID-resolution boundary described above; retain only bounded, process-local replay-protection state through the JWT `jti`, and never log authorization credentials, JWTs, or claims.
 
 ## Change checklist
 
@@ -205,5 +251,5 @@ Do not add ingestion, writes, stronger authentication modes, feed-result caching
 4. Update Lexicons and documentation for public behavior changes.
 5. Add a Changeset when the change has release impact under the release workflow policy.
 6. Run `npm run check`, `npm test`, `npm run build`, and `git diff --check`.
-7. Run integration tests only with an explicitly selected disposable PostgreSQL database.
+7. Run integration tests and `npm run smoke:views` only with explicitly selected disposable PostgreSQL databases.
 8. Report commands, failures, and unavailable validation.

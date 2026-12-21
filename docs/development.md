@@ -9,9 +9,10 @@ npm run format:check
 npm run check
 npm run test:unit
 npm run build
+SMOKE_DATABASE_URL='postgresql://...' npm run smoke:views   # after build; disposable DB
 ```
 
-The committed project Lexicons in `lexicons/` define the public wire contract. `lexicons.json` pins active external Lexicon dependencies by AT-URI and CID; it currently includes `com.atproto.repo.strongRef`. The previously installed `app.bsky.actor.profile.json` file is intentionally preserved but is no longer an active dependency or used for identity hydration. The generated TypeScript in `src/lexicons/` is ignored. Do not edit or commit it. The `codegen`, `check`, test, and build commands regenerate it; `npm run lint` also does so through its `prelint` hook before typed linting. Codegen stages only the standard `org.hypercerts.defs#uri`, `#smallBlob`, `#smallImage`, and `#largeImage` fragments from the pinned `@hypercerts-org/lexicon` package. This keeps the feed from committing duplicate definitions. `npm run lint:fix` applies ESLint autofixes, and `npm run format` formats maintained TypeScript, MJS, Markdown, YAML, project configuration, and project-owned feed Lexicons. Generated and externally pinned Lexicons, the lockfile, and release changelogs are excluded. `AGENTS.md` explains a small, focused workaround for the current `@atproto/lex` generator output that runs after codegen.
+The committed project Lexicons under `lexicons/org/hypercerts/feed/**`, the shared `lexicons/org/hypercerts/view/*.json` files, and each feed's `views/*/lexicon.json` define the public wire contract. `lexicons.json` pins active external Lexicon dependencies by AT-URI and CID; it currently includes `com.atproto.repo.strongRef`. The previously installed `app.bsky.actor.profile.json` file is intentionally preserved but is no longer an active dependency or used for identity hydration. The generated TypeScript in `src/lexicons/` is ignored. Do not edit or commit it. The `codegen`, `check`, test, and build commands regenerate it; `npm run lint` also does so through its `prelint` hook before typed linting. Codegen discovers the shared view and per-feed Lexicons and rejects duplicate Lexicon ids; duplicate feed ids are rejected separately by `ViewFeedRegistry` construction and `scripts/check-build.mjs` at build. Codegen stages only the standard `org.hypercerts.defs#uri`, `#smallBlob`, `#smallImage`, and `#largeImage` fragments from the pinned `@hypercerts-org/lexicon` package, and emits the combined ignored output. This keeps the feed from committing duplicate definitions. `npm run lint:fix` applies ESLint autofixes, and `npm run format` formats maintained TypeScript, MJS, Markdown, YAML, project configuration, and project-owned feed Lexicons. Generated and externally pinned Lexicons, the lockfile, and release changelogs are excluded. `AGENTS.md` explains a small, focused workaround for the current `@atproto/lex` generator output that runs after codegen.
 
 Check the committed network Lexicons against the manifest with:
 
@@ -21,7 +22,7 @@ npx --no-install lex install --ci --lexicons ./lexicons --manifest ./lexicons.js
 
 Run `lex install --update` only when you mean to update those pinned dependencies.
 
-The legacy feed statements are `src/feed/feed-query.sql` and `src/feed/maearth-query.sql`. `src/feed/query.ts` registers its Hypercerts feed definition, while `src/feed/registry.ts` and `src/feed/sql-feed.ts` own dispatch and shared SQL-feed execution policy. New view feed implementations own `views/<feed>/{config.ts,query.sql,lexicon.json}` and share the registry and SQL loader under `src/views/`. During development, the watcher watches the SQL files along with the TypeScript source. The build copies the legacy SQL next to `dist/src/feed/query.js` and each view feed SQL next to its compiled `dist/views/<feed>/config.js` before checking that the production adapters load.
+The legacy feed statements are `src/feed/feed-query.sql` and `src/feed/maearth-query.sql`. `src/feed/query.ts` registers its Hypercerts feed definition, while `src/feed/registry.ts` and `src/feed/sql-feed.ts` own dispatch and shared SQL-feed execution policy. View feed implementations own `views/<feed>/{config.ts,query.sql,lexicon.json}` and share the registry and SQL loader under `src/views/`. During development, `npm run dev` watches the TypeScript source, `src/feed/feed-query.sql`, `src/feed/maearth-query.sql`, and `views/*/query.sql`. The build compiles to `dist/src/` (start entrypoint `dist/src/server.js`), copies the legacy SQL next to `dist/src/feed/query.js` and each view feed SQL next to its compiled `dist/views/<feed>/config.js`, then checks that the production adapters load.
 
 ## PostgreSQL integration tests
 
@@ -52,7 +53,7 @@ SMOKE_DATABASE_URL='postgresql://postgres:postgres@localhost:5432/happyview_feed
   npm run smoke:views
 ```
 
-The script assumes `dist/src/server.js` is built, creates the minimal HappyView tables if absent, seeds synthetic records, boots the built service on a local port, exercises `describeViews`, `getFeedSkeleton`, `getFeed`, both registered view feeds, typed record views, cursors, and error statuses, and cleans up the server process. Never point it at a shared, staging, or production database.
+The script assumes `dist/src/server.js` is built, creates the minimal HappyView tables if absent, seeds synthetic records with a unique suffix, boots the built service on a local port, exercises `describeViews`, `getFeedSkeleton`, `getFeed`, both registered view feeds, grouped rows, typed record views including MaEarth `engagementView` counts, cursors, and error statuses, then stops the server process and deletes seeded rows. CI runs this step after integration tests and the build against the same disposable PostgreSQL service. Never point it at a shared, staging, or production database.
 
 ## Releases
 
