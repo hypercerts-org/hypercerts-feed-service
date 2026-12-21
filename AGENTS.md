@@ -39,6 +39,7 @@ npm run changeset:empty        # add a no-version-bump fragment
 npm run check                  # strict TypeScript check
 npm test                       # unit tests; equivalent to npm run test:unit
 npm run build                  # codegen, compile, copy SQL, smoke-load production adapters
+npm run smoke:views            # after build; HTTP smoke against SMOKE_DATABASE_URL disposable DB
 ```
 
 Integration tests require an explicitly chosen empty disposable PostgreSQL 16+ database:
