@@ -89,7 +89,7 @@ export const viewGroupingBucket = (
   }
   const timestamp = Date.parse(sortAt)
   if (Number.isNaN(timestamp)) {
-    throw new Error(
+    throw new TypeError(
       `View grouping encountered invalid sortAt timestamp ${JSON.stringify(sortAt)}; verify the feed SQL sort value before serving grouped rows.`,
     )
   }
@@ -225,6 +225,101 @@ export interface GroupViewFeedRowsInput {
   readonly grouping: ViewGroupingConfig
 }
 
+interface GroupedPageState {
+  readonly entries: ViewFeedEntry[]
+  readonly rules: ReadonlyMap<ViewKind, ViewGroupingRule>
+  readonly window: ViewGroupingWindow
+  readonly limit: number
+  readonly maxRefs: number
+  readonly maxGroupSize: number
+  open: OpenGroup | undefined
+  lastComplete: ViewCursorPosition | undefined
+  nextIndex: number
+}
+
+const pushCompleteEntry = (
+  state: GroupedPageState,
+  entry: ViewFeedEntry,
+  position: ViewCursorPosition,
+): boolean => {
+  state.entries.push(entry)
+  state.lastComplete = position
+  return state.entries.length >= state.limit
+}
+
+const closeOpenGroupIfKeyChanged = (
+  state: GroupedPageState,
+  candidate: GroupCandidate | undefined,
+  rowIndex: number,
+): boolean => {
+  const open = state.open
+  if (open === undefined || candidate?.key === open.key) return false
+  state.open = undefined
+  if (!pushCompleteEntry(state, buildGroupEntry(open), open.lastPosition)) {
+    return false
+  }
+  state.nextIndex = rowIndex
+  return true
+}
+
+const finishItemRow = (
+  state: GroupedPageState,
+  row: ViewFeedRow,
+  rowIndex: number,
+): boolean => {
+  state.nextIndex = rowIndex + 1
+  return pushCompleteEntry(
+    state,
+    { type: 'item', row },
+    { sortAt: row.sortAt, uri: row.uri },
+  )
+}
+
+const extendOpenGroup = (
+  state: GroupedPageState,
+  candidate: GroupCandidate,
+  row: ViewFeedRow,
+  rowIndex: number,
+): boolean => {
+  let open = state.open
+  if (open === undefined) {
+    open = createOpenGroup(candidate, row, state.maxRefs)
+    state.open = open
+  } else {
+    addRowToOpenGroup(open, row, state.maxRefs, candidate.actor)
+  }
+  state.nextIndex = rowIndex + 1
+  if (open.count < state.maxGroupSize) return false
+  state.open = undefined
+  return pushCompleteEntry(state, buildGroupEntry(open), open.lastPosition)
+}
+
+const processRow = (
+  state: GroupedPageState,
+  row: ViewFeedRow,
+  rowIndex: number,
+): boolean => {
+  const candidate = candidateForRow(row, state.rules, state.window)
+  if (closeOpenGroupIfKeyChanged(state, candidate, rowIndex)) return true
+  if (candidate === undefined) {
+    return finishItemRow(state, row, rowIndex)
+  }
+  return extendOpenGroup(state, candidate, row, rowIndex)
+}
+
+const finalizeTrailingGroup = (
+  state: GroupedPageState,
+  endOfStream: boolean,
+  full: boolean,
+): boolean => {
+  const open = state.open
+  if (full || open === undefined) return false
+  if (!endOfStream) return true
+  state.open = undefined
+  pushCompleteEntry(state, buildGroupEntry(open), open.lastPosition)
+  return false
+}
+
 /**
  * Groups consecutive raw rows into flat item or anchored group entries.
  * A group is emitted only once it is complete (key changes, max size reached,
@@ -241,93 +336,41 @@ export const groupViewFeedRows = (
     )
   }
   const limits = resolveViewGroupingLimits(grouping)
-  const rules = rulesByKind(grouping.rules)
-  const entries: ViewFeedEntry[] = []
-  let open: OpenGroup | undefined
-  let lastComplete: ViewCursorPosition | undefined
-  let nextIndex = 0
-  let full = false
-
-  const pushComplete = (
-    entry: ViewFeedEntry,
-    position: ViewCursorPosition,
-  ): boolean => {
-    entries.push(entry)
-    lastComplete = position
-    return entries.length >= limit
+  const state: GroupedPageState = {
+    entries: [],
+    rules: rulesByKind(grouping.rules),
+    window: grouping.window,
+    limit,
+    maxRefs: limits.maxRefs,
+    maxGroupSize: limits.maxGroupSize,
+    open: undefined,
+    lastComplete: undefined,
+    nextIndex: 0,
   }
-
+  let full = false
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]
     if (row === undefined) {
       throw new Error('View grouping row index is out of bounds.')
     }
-    const candidate = candidateForRow(row, rules, grouping.window)
-
-    if (open !== undefined && candidate?.key !== open.key) {
-      const completed = open
-      open = undefined
-      if (pushComplete(buildGroupEntry(completed), completed.lastPosition)) {
-        // The current raw row starts the next row; leave it for the next page.
-        nextIndex = index
-        full = true
-        break
-      }
-    }
-
-    if (candidate === undefined) {
-      nextIndex = index + 1
-      if (
-        pushComplete(
-          { type: 'item', row },
-          { sortAt: row.sortAt, uri: row.uri },
-        )
-      ) {
-        full = true
-        break
-      }
-      continue
-    }
-
-    if (open === undefined) {
-      open = createOpenGroup(candidate, row, limits.maxRefs)
-    } else {
-      addRowToOpenGroup(open, row, limits.maxRefs, candidate.actor)
-    }
-    nextIndex = index + 1
-
-    if (open.count >= limits.maxGroupSize) {
-      const completed = open
-      open = undefined
-      if (pushComplete(buildGroupEntry(completed), completed.lastPosition)) {
-        full = true
-        break
-      }
+    if (processRow(state, row, index)) {
+      full = true
+      break
     }
   }
 
-  let droppedOpen = false
-  if (!full && open !== undefined) {
-    if (endOfStream) {
-      pushComplete(buildGroupEntry(open), open.lastPosition)
-    } else {
-      // The scan budget ended before this trailing group could be proven
-      // complete. Drop it; the cursor stays on the last complete row.
-      droppedOpen = true
-    }
-  }
-
-  const hasUnreadRows = nextIndex < rows.length
+  const droppedOpen = finalizeTrailingGroup(state, endOfStream, full)
+  const hasUnreadRows = state.nextIndex < rows.length
   const needsCursor = droppedOpen || hasUnreadRows || !endOfStream
-  if (needsCursor && lastComplete === undefined) {
+  if (needsCursor && state.lastComplete === undefined) {
     throw new Error(
       'View grouping reached the scan budget without completing a feed row; raise maxScanRows or lower maxGroupSize so grouped pagination can advance.',
     )
   }
   return {
-    entries,
-    ...(needsCursor && lastComplete !== undefined
-      ? { nextPosition: lastComplete }
+    entries: state.entries,
+    ...(needsCursor && state.lastComplete !== undefined
+      ? { nextPosition: state.lastComplete }
       : {}),
   }
 }

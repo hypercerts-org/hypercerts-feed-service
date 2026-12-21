@@ -436,7 +436,7 @@ describe('grouped view row projection and pagination', () => {
 
     const firstPage = await feed.loadPage({
       viewerDid,
-      params: emptyParams,
+      params: certifiedParams,
       limit: 1,
     })
     expect(firstPage.rows).toEqual([
@@ -474,7 +474,7 @@ describe('grouped view row projection and pagination', () => {
 
     const secondPage = await feed.loadPage({
       viewerDid,
-      params: emptyParams,
+      params: certifiedParams,
       limit: 1,
       cursor: firstPage.cursor,
     })
@@ -517,7 +517,7 @@ describe('grouped view row projection and pagination', () => {
     })
 
     await expect(
-      feed.loadPage({ viewerDid, params: emptyParams, limit: 1 }),
+      feed.loadPage({ viewerDid, params: certifiedParams, limit: 1 }),
     ).rejects.toThrow('returned 4 rows after requesting at most 3')
     expect(database.calls[0]?.values[9]).toBe(3)
   })

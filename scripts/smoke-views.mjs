@@ -58,8 +58,15 @@ const recordRef = (uri) => ({
 })
 const sameMembers = (actual, expected) =>
   JSON.stringify(actual) === JSON.stringify(expected)
+const compareText = (left, right) => {
+  const leftText = String(left)
+  const rightText = String(right)
+  if (leftText < rightText) return -1
+  return leftText > rightText ? 1 : 0
+}
 const sameSet = (actual, expected) =>
-  JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort())
+  JSON.stringify([...actual].sort(compareText)) ===
+  JSON.stringify([...expected].sort(compareText))
 
 const log = (line = '') => {
   process.stdout.write(`${line}\n`)
@@ -158,7 +165,6 @@ const seedRecordBatch = async (pool, seededUris, entries) => {
     seededUris.push(...uris)
   }
 }
-
 
 const seedDatabase = async (pool) => {
   await pool.query(`
@@ -555,7 +561,6 @@ const validateBody = (schema, label, body) => {
   }
 }
 
-
 const assertDescribeViews = async (baseUrl, describeSchema) => {
   const describe = await callHttp(
     baseUrl,
@@ -703,7 +708,12 @@ const assertCertifiedSkeletonPage3 = (body, seeded) => {
   )
 }
 
-const assertSkeletonPages = async (baseUrl, skeletonSchema, request, seeded) => {
+const assertSkeletonPages = async (
+  baseUrl,
+  skeletonSchema,
+  request,
+  seeded,
+) => {
   const skeletonPage1 = await callHttp(
     baseUrl,
     'getFeedSkeleton certified grouped page 1',
@@ -844,7 +854,6 @@ const assertHydratedFeedPage2 = async (
   request,
   feedPage1,
   skeletonPage2,
-  seeded,
 ) => {
   const feedPage2 = await callHttp(
     baseUrl,
@@ -950,9 +959,7 @@ const assertProjectFollowPage1 = (body, seeded) => {
   )
   const projectGroup = body.feed[0]
   assert(
-    sameMembers(projectGroup.subjects, [
-      { ref: recordRef(seeded.collection) },
-    ]),
+    sameMembers(projectGroup.subjects, [{ ref: recordRef(seeded.collection) }]),
     'subject-anchored group subjects must contain the one shared record ref',
   )
   assert(
@@ -980,8 +987,7 @@ const assertProjectFollowPage1 = (body, seeded) => {
   )
   assert(
     body.records.length === 1 &&
-      body.records[0].$type ===
-        'org.hypercerts.view.defs#recordViewBasic' &&
+      body.records[0].$type === 'org.hypercerts.view.defs#recordViewBasic' &&
       body.records[0].uri === seeded.collection &&
       body.records[0].cid === cid,
     'project-follow page 1 must hydrate only the emitted project record',
@@ -1076,7 +1082,8 @@ const assertFollowingProjectFollow = async (
   assertProjectFollowPage2(projectPage2.body, seeded)
 }
 
-const assertAccountFollowGroups = (feed) => {
+const assertAccountFollowGroups = (body) => {
+  const feed = body.feed
   assert(
     feed.length === 3 &&
       feed.every(
@@ -1109,7 +1116,7 @@ const assertAccountFollowGroups = (feed) => {
     feed[2].count === 1 &&
       sameMembers(feed[2].actors, [{ ref: accountRef(viewer) }]) &&
       sameMembers(feed[2].subjects, [{ ref: accountRef(targetDid) }]) &&
-      feed.cursor === undefined,
+      body.cursor === undefined,
     'account-follow hour 7 singleton group must finish the stream',
   )
 }
@@ -1154,8 +1161,12 @@ const assertFollowingAccountFollow = async (
     accountFeed.status === 200,
     'following-activity account-follow getFeed must return 200',
   )
-  validateBody(feedSchema, 'getFeed following-activity account-follow', accountFeed.body)
-  assertAccountFollowGroups(accountFeed.body.feed)
+  validateBody(
+    feedSchema,
+    'getFeed following-activity account-follow',
+    accountFeed.body,
+  )
+  assertAccountFollowGroups(accountFeed.body)
   assertAccountFollowHydration(accountFeed.body)
   const accountSkeleton = await callHttp(
     baseUrl,
@@ -1180,8 +1191,7 @@ const assertFollowingAccountFollow = async (
   )
 }
 
-const scanFeedTotal = (feed) =>
-  feed.reduce((sum, row) => sum + row.count, 0)
+const scanFeedTotal = (feed) => feed.reduce((sum, row) => sum + row.count, 0)
 
 const assertScanHour12Group = (group) => {
   assert(
@@ -1190,9 +1200,7 @@ const assertScanHour12Group = (group) => {
       group.anchor === 'actor' &&
       group.count === 1 &&
       sameMembers(group.actors, [{ ref: accountRef(scanAuthor) }]) &&
-      sameMembers(group.subjects, [
-        { ref: accountRef(scanHour12Subject) },
-      ]) &&
+      sameMembers(group.subjects, [{ ref: accountRef(scanHour12Subject) }]) &&
       group.from === '2024-07-21T12:00:00.000000Z' &&
       group.sortAt === '2024-07-21T12:00:00.000000Z',
     'scan-cap page 1 must start with the complete hour-12 group',
@@ -1513,7 +1521,6 @@ const main = async () => {
       skeletonRequest,
       feedPage1,
       skeletonPages.skeletonPage2,
-      seeded,
     )
     const feedPage3 = await assertHydratedFeedPage3(
       server.baseUrl,
