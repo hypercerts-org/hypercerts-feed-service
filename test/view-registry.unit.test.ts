@@ -19,6 +19,7 @@ const expectationFeed = (id: string): ViewFeedConfig => ({
   defaultLimit: 20,
   maxLimit: 50,
   recordViews: { shared: [], custom: [] },
+  parseParams: () => ({ kinds: [], trustedEvaluators: [] }),
   loadPage: () => Promise.resolve({ rows: [] }),
 })
 
@@ -144,6 +145,15 @@ describe('ViewFeedRegistry', () => {
         ]),
     ).toThrow(
       'View feed registry contains duplicate feedId "certified.network"; register each view feed identifier exactly once.',
+    )
+  })
+
+  it('rejects a feed declaring paramsType without a parseParams parser', () => {
+    const { parseParams: _parseParams, ...feedWithoutParser } =
+      expectationFeed('certified.network')
+
+    expect(() => new ViewFeedRegistry([feedWithoutParser])).toThrow(
+      'View feed registry entry "certified.network" declares paramsType "org.hypercerts.view.certified.network#params" without parseParams; configure that feed\'s params parser and normalizer before registering it.',
     )
   })
 

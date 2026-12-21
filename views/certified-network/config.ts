@@ -3,6 +3,14 @@ import { readFileSync } from 'node:fs'
 import type { QueryResultRow } from 'pg'
 
 import { FEED_COLLECTIONS } from '../../src/feed/types.js'
+import { networkParams } from '../../src/lexicons/org/hypercerts/view/certified.defs.js'
+import {
+  assertViewParamsMatchLexicon,
+  parseViewKinds,
+  parseViewOrganizationQuality,
+  parseViewTrustedEvaluators,
+  type ViewParamsContext,
+} from '../../src/views/params.js'
 import {
   accountRef,
   recordRef,
@@ -14,6 +22,7 @@ import {
   type ViewSqlRuntime,
 } from '../../src/views/sql-feed.js'
 import type {
+  NormalizedViewParams,
   ViewFeedConfig,
   ViewFeedRow,
   ViewGroupingConfig,
@@ -126,6 +135,34 @@ const ACCEPTED_PARAMS: readonly ViewParamInfo[] = [
   },
 ]
 
+const CERTIFIED_NETWORK_PARAMS_CONTEXT: ViewParamsContext = {
+  id: CERTIFIED_NETWORK_FEED_ID,
+  paramsType: CERTIFIED_NETWORK_PARAMS_TYPE,
+  acceptedParams: ACCEPTED_PARAMS,
+  supportedKinds: CERTIFIED_NETWORK_KINDS,
+}
+
+const parseCertifiedNetworkParams = (
+  rawParams: Readonly<Record<string, unknown>>,
+): NormalizedViewParams => {
+  const context = CERTIFIED_NETWORK_PARAMS_CONTEXT
+  const kinds = parseViewKinds(context, rawParams.kinds)
+  const trustedEvaluators = parseViewTrustedEvaluators(
+    context,
+    rawParams.trustedEvaluators,
+  )
+  const organizationQuality = parseViewOrganizationQuality(
+    context,
+    rawParams.organizationQuality,
+  )
+  assertViewParamsMatchLexicon(context, networkParams, rawParams)
+  return {
+    kinds,
+    trustedEvaluators,
+    ...(organizationQuality === undefined ? {} : { organizationQuality }),
+  }
+}
+
 const GROUPING: ViewGroupingConfig = {
   window: 'hour',
   rules: [{ kind: 'endorsement', anchor: 'actor' }],
@@ -161,11 +198,12 @@ export const createCertifiedNetworkFeed = (
     maxLimit: 50,
     grouping: GROUPING,
     recordViews: RECORD_VIEWS,
+    parseParams: parseCertifiedNetworkParams,
     sql: CERTIFIED_NETWORK_QUERY,
     bind: ({ request, cursor, fetchLimit }) => {
       const policy = request.params.organizationQuality
       return [
-        request.viewerDid,
+        request.viewerDid ?? null,
         request.params.trustedEvaluators,
         policy !== undefined,
         policy?.allowed ?? [],

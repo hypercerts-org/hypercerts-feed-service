@@ -2,6 +2,13 @@ import { readFileSync } from 'node:fs'
 
 import type { QueryResultRow } from 'pg'
 
+import { followingParams } from '../../src/lexicons/org/hypercerts/view/maearth.defs.js'
+import {
+  assertViewParamsMatchLexicon,
+  parseViewActorDid,
+  parseViewKinds,
+  type ViewParamsContext,
+} from '../../src/views/params.js'
 import {
   accountRef,
   recordRef,
@@ -13,6 +20,7 @@ import {
   type ViewSqlRuntime,
 } from '../../src/views/sql-feed.js'
 import type {
+  NormalizedViewParams,
   ViewFeedConfig,
   ViewFeedRow,
   ViewGroupingConfig,
@@ -119,6 +127,30 @@ const ACCEPTED_PARAMS: readonly ViewParamInfo[] = [
   },
 ]
 
+const MAEARTH_FOLLOWING_PARAMS_CONTEXT: ViewParamsContext = {
+  id: MAEARTH_FOLLOWING_FEED_ID,
+  paramsType: MAEARTH_FOLLOWING_PARAMS_TYPE,
+  acceptedParams: ACCEPTED_PARAMS,
+  supportedKinds: MAEARTH_FOLLOWING_KINDS,
+}
+
+const parseMaearthFollowingParams = (
+  rawParams: Readonly<Record<string, unknown>>,
+): NormalizedViewParams => {
+  const context = MAEARTH_FOLLOWING_PARAMS_CONTEXT
+  const kinds = parseViewKinds(context, rawParams.kinds)
+  const actorDid =
+    rawParams.actorDid === undefined
+      ? undefined
+      : parseViewActorDid(context, rawParams.actorDid)
+  assertViewParamsMatchLexicon(context, followingParams, rawParams)
+  return {
+    kinds,
+    trustedEvaluators: [],
+    ...(actorDid === undefined ? {} : { actorDid }),
+  }
+}
+
 const GROUPING: ViewGroupingConfig = {
   window: 'hour',
   rules: [
@@ -153,9 +185,10 @@ export const createMaearthFollowingFeed = (
     maxLimit: 50,
     grouping: GROUPING,
     recordViews: RECORD_VIEWS,
+    parseParams: parseMaearthFollowingParams,
     sql: MAEARTH_FOLLOWING_QUERY,
     bind: ({ request, cursor, fetchLimit }) => [
-      request.viewerDid,
+      request.viewerDid ?? null,
       request.params.actorDid ?? null,
       request.params.kinds,
       cursor?.value ?? null,
