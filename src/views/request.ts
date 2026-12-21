@@ -36,18 +36,18 @@ const normalizeParams = (
   }
   if (!isPlainObject(rawParams)) {
     throw invalidViewRequest(
-      `params for ${viewFeedLabel(config)} must be a JSON object with $type ${JSON.stringify(expectedType)}; provide that object and retry.`,
+      `params for ${viewFeedLabel(config)} must be a JSON object with $type ${JSON.stringify(expectedType)}; provide that object with the accepted fields (${acceptedViewParamFields(config)}) and retry.`,
     )
   }
   const rawType = rawParams.$type
   if (typeof rawType !== 'string') {
     throw invalidViewRequest(
-      `params.$type for ${viewFeedLabel(config)} must be ${JSON.stringify(expectedType)}; include that $type in params and retry.`,
+      `params.$type for ${viewFeedLabel(config)} must be ${JSON.stringify(expectedType)}; include that $type and accepted fields (${acceptedViewParamFields(config)}) and retry.`,
     )
   }
   if (rawType !== expectedType) {
     throw invalidViewRequest(
-      `params.$type ${JSON.stringify(rawType)} does not match ${viewFeedLabel(config)}; use ${JSON.stringify(expectedType)} and retry.`,
+      `params.$type ${JSON.stringify(rawType)} does not match ${viewFeedLabel(config)}; use ${JSON.stringify(expectedType)} with accepted fields (${acceptedViewParamFields(config)}) and retry.`,
     )
   }
   const acceptedKeys = new Set<string>([
