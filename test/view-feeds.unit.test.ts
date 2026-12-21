@@ -14,13 +14,13 @@ import {
   type CertifiedNetworkViewQueryRow,
 } from '../views/certified-network/config.js'
 import {
-  MAEARTH_FOLLOWING_FEED_ID,
-  MAEARTH_FOLLOWING_KINDS,
-  MAEARTH_FOLLOWING_PARAMS_TYPE,
-  createMaearthFollowingFeed,
-  mapMaearthFollowingViewRow,
-  type MaearthFollowingViewQueryRow,
-} from '../views/maearth-following/config.js'
+  FOLLOWING_ACTIVITY_FEED_ID,
+  FOLLOWING_ACTIVITY_KINDS,
+  FOLLOWING_ACTIVITY_PARAMS_TYPE,
+  createFollowingActivityFeed,
+  mapFollowingActivityViewRow,
+  type FollowingActivityViewQueryRow,
+} from '../views/following-activity/config.js'
 
 const viewerDid = 'did:plc:ar7c4by46qjdydhdevvrndac'
 const actorDid = 'did:plc:ewvi7nxzyoun6zhxrhs64oiz'
@@ -77,9 +77,9 @@ const certifiedRow = (
   ...overrides,
 })
 
-const maearthRow = (
-  overrides: Partial<MaearthFollowingViewQueryRow> = {},
-): MaearthFollowingViewQueryRow => ({
+const followingActivityRow = (
+  overrides: Partial<FollowingActivityViewQueryRow> = {},
+): FollowingActivityViewQueryRow => ({
   uri: updateUri,
   cid,
   actor_did: actorDid,
@@ -94,7 +94,7 @@ const maearthRow = (
   ...overrides,
 })
 
-describe('certified.network feed config', () => {
+describe('certified-network feed config', () => {
   it('declares metadata, grouping, record views, and binds the SQL contract', async () => {
     const database = new FakeViewQueryExecutor<CertifiedNetworkViewQueryRow>([
       [certifiedRow()],
@@ -119,9 +119,9 @@ describe('certified.network feed config', () => {
     expect(feed.recordViews).toEqual({
       shared: [
         'recordViewBasic',
-        'activityView',
-        'collectionView',
-        'updateView',
+        'activityRecordView',
+        'collectionRecordView',
+        'updateRecordView',
       ],
       custom: [],
     })
@@ -391,7 +391,7 @@ describe('certified.network feed config', () => {
     ])
     const feed = createCertifiedNetworkFeed({ database }, [])
     const wrongCursor = encodeCursor(
-      MAEARTH_FOLLOWING_FEED_ID,
+      FOLLOWING_ACTIVITY_FEED_ID,
       { uri: targetUri, sortValue },
       timestampUriCursor,
     )
@@ -424,17 +424,17 @@ describe('certified.network feed config', () => {
   })
 })
 
-describe('maearth.following feed config', () => {
+describe('following-activity feed config', () => {
   it('declares metadata, grouping, custom record view, and binds the SQL contract', async () => {
-    const database = new FakeViewQueryExecutor<MaearthFollowingViewQueryRow>([
-      [maearthRow()],
+    const database = new FakeViewQueryExecutor<FollowingActivityViewQueryRow>([
+      [followingActivityRow()],
     ])
-    const feed = createMaearthFollowingFeed({ database })
+    const feed = createFollowingActivityFeed({ database })
 
-    expect(feed.id).toBe(MAEARTH_FOLLOWING_FEED_ID)
-    expect(feed.paramsType).toBe(MAEARTH_FOLLOWING_PARAMS_TYPE)
+    expect(feed.id).toBe(FOLLOWING_ACTIVITY_FEED_ID)
+    expect(feed.paramsType).toBe(FOLLOWING_ACTIVITY_PARAMS_TYPE)
     expect(feed.requiresViewer).toBe(true)
-    expect(feed.supportedKinds).toEqual(MAEARTH_FOLLOWING_KINDS)
+    expect(feed.supportedKinds).toEqual(FOLLOWING_ACTIVITY_KINDS)
     expect(feed.acceptedParams.map((param) => param.name)).toEqual([
       'kinds',
       'actorDid',
@@ -449,8 +449,8 @@ describe('maearth.following feed config', () => {
       ],
     })
     expect(feed.recordViews).toEqual({
-      shared: ['recordViewBasic', 'updateView'],
-      custom: ['org.hypercerts.view.maearth#engagementView'],
+      shared: ['recordViewBasic', 'updateRecordView'],
+      custom: ['org.hypercerts.view.defs#engagementView'],
     })
 
     const page = await feed.loadPage({
@@ -503,10 +503,10 @@ describe('maearth.following feed config', () => {
       createdAt,
     }
 
-    expect(mapMaearthFollowingViewRow(maearthRow())).toEqual(base)
+    expect(mapFollowingActivityViewRow(followingActivityRow())).toEqual(base)
     expect(
-      mapMaearthFollowingViewRow(
-        maearthRow({
+      mapFollowingActivityViewRow(
+        followingActivityRow({
           kind: 'repost',
           reposted_post_uri: targetUri,
           repost_subject_cid: otherCid,
@@ -522,8 +522,8 @@ describe('maearth.following feed config', () => {
       },
     })
     expect(
-      mapMaearthFollowingViewRow(
-        maearthRow({
+      mapFollowingActivityViewRow(
+        followingActivityRow({
           kind: 'project-follow',
           followed_project_uri: targetUri,
         }),
@@ -537,8 +537,8 @@ describe('maearth.following feed config', () => {
       },
     })
     expect(
-      mapMaearthFollowingViewRow(
-        maearthRow({
+      mapFollowingActivityViewRow(
+        followingActivityRow({
           kind: 'account-follow',
           followed_did: targetDid,
         }),
@@ -552,8 +552,8 @@ describe('maearth.following feed config', () => {
       },
     })
     expect(
-      mapMaearthFollowingViewRow(
-        maearthRow({
+      mapFollowingActivityViewRow(
+        followingActivityRow({
           context_uri: targetUri,
         }),
       ),
@@ -568,8 +568,8 @@ describe('maearth.following feed config', () => {
 
   it('omits malformed optional fields and rejects incomplete metadata', () => {
     expect(
-      mapMaearthFollowingViewRow(
-        maearthRow({
+      mapFollowingActivityViewRow(
+        followingActivityRow({
           kind: 'repost',
           cid: 'not-a-cid',
           created_at: 'not-a-datetime',
@@ -594,24 +594,24 @@ describe('maearth.following feed config', () => {
       { kind: null },
       { kind: 'post' },
       { sort_value: null },
-    ] satisfies Partial<MaearthFollowingViewQueryRow>[]) {
-      expect(() => mapMaearthFollowingViewRow(maearthRow(patch))).toThrow(
-        'metadata invariant failed',
-      )
+    ] satisfies Partial<FollowingActivityViewQueryRow>[]) {
+      expect(() =>
+        mapFollowingActivityViewRow(followingActivityRow(patch)),
+      ).toThrow('metadata invariant failed')
     }
   })
 
-  it('scopes cursors to maearth.following and binds decoded positions', async () => {
-    const first = maearthRow({ uri: `${updateUri}-b` })
-    const second = maearthRow({
+  it('scopes cursors to following-activity and binds decoded positions', async () => {
+    const first = followingActivityRow({ uri: `${updateUri}-b` })
+    const second = followingActivityRow({
       uri: `${updateUri}-a`,
       sort_value: '2026-07-21T09:00:00.000000Z',
     })
-    const database = new FakeViewQueryExecutor<MaearthFollowingViewQueryRow>([
+    const database = new FakeViewQueryExecutor<FollowingActivityViewQueryRow>([
       [first, second],
       [second],
     ])
-    const feed = createMaearthFollowingFeed({ database })
+    const feed = createFollowingActivityFeed({ database })
 
     const firstPage = await feed.loadPage({
       viewerDid,
@@ -623,7 +623,7 @@ describe('maearth.following feed config', () => {
       JSON.parse(Buffer.from(firstPage.cursor, 'base64url').toString('utf8')),
     ).toEqual({
       version: 1,
-      feedId: MAEARTH_FOLLOWING_FEED_ID,
+      feedId: FOLLOWING_ACTIVITY_FEED_ID,
       value: { value: sortValue, uri: first.uri },
     })
 

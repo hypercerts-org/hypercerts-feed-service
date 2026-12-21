@@ -10,10 +10,10 @@ import {
   type CertifiedNetworkViewQueryRow,
 } from '../views/certified-network/config.js'
 import {
-  MAEARTH_FOLLOWING_FEED_ID,
-  createMaearthFollowingFeed,
-  type MaearthFollowingViewQueryRow,
-} from '../views/maearth-following/config.js'
+  FOLLOWING_ACTIVITY_FEED_ID,
+  createFollowingActivityFeed,
+  type FollowingActivityViewQueryRow,
+} from '../views/following-activity/config.js'
 
 const connectionString = process.env.TEST_DATABASE_URL
 if (connectionString === undefined || connectionString === '') {
@@ -38,13 +38,13 @@ const certifiedFeed = createCertifiedNetworkFeed(
   },
   [],
 )
-const maearthFeed = createMaearthFollowingFeed({
+const followingActivityFeed = createFollowingActivityFeed({
   database: {
     query: (
       text: string,
       values: readonly unknown[] = [],
-    ): Promise<{ readonly rows: readonly MaearthFollowingViewQueryRow[] }> =>
-      pool.query<MaearthFollowingViewQueryRow>(text, [...values]),
+    ): Promise<{ readonly rows: readonly FollowingActivityViewQueryRow[] }> =>
+      pool.query<FollowingActivityViewQueryRow>(text, [...values]),
   },
 })
 
@@ -147,7 +147,7 @@ afterAll(async () => {
   await pool.end()
 })
 
-describe('certified.network view query against Postgres', () => {
+describe('certified-network view query against Postgres', () => {
   it('selects all public kinds, pairing, endorsement subjects, refs, and ordering', async () => {
     const viewer = did()
     const author = did()
@@ -356,7 +356,7 @@ describe('certified.network view query against Postgres', () => {
   })
 })
 
-describe('maearth.following view query against Postgres', () => {
+describe('following-activity view query against Postgres', () => {
   it('selects follows, updates, reposts, contexts, future cutoff, filters, and pagination', async () => {
     const viewer = did()
     const author = did()
@@ -438,7 +438,7 @@ describe('maearth.following view query against Postgres', () => {
       { createdAt: '2099-01-01T00:00:00Z' },
     )
 
-    const page = await loadPage(maearthFeed, viewer)
+    const page = await loadPage(followingActivityFeed, viewer)
     expect(page.rows.map((row) => row.uri)).toEqual([
       authorUpdate,
       ownUpdate,
@@ -495,7 +495,7 @@ describe('maearth.following view query against Postgres', () => {
       uri: projectUri,
     })
 
-    const updates = await loadPage(maearthFeed, viewer, {
+    const updates = await loadPage(followingActivityFeed, viewer, {
       kinds: ['update'],
     })
     expect(updates.rows.map((row) => row.uri)).toEqual([
@@ -504,7 +504,9 @@ describe('maearth.following view query against Postgres', () => {
       targetUpdate,
     ])
 
-    const byAuthor = await loadPage(maearthFeed, viewer, { actorDid: author })
+    const byAuthor = await loadPage(followingActivityFeed, viewer, {
+      actorDid: author,
+    })
     expect(byAuthor.rows.map((row) => row.uri)).toEqual([
       authorUpdate,
       repost,
@@ -512,16 +514,17 @@ describe('maearth.following view query against Postgres', () => {
       projectFollow,
     ])
 
-    expect(await collectUris(maearthFeed, viewer, { limit: 3 })).toEqual(
-      page.rows.map((row) => row.uri),
-    )
+    expect(
+      await collectUris(followingActivityFeed, viewer, { limit: 3 }),
+    ).toEqual(page.rows.map((row) => row.uri))
     expect(
       JSON.parse(
         Buffer.from(
-          (await loadPage(maearthFeed, viewer, { limit: 3 })).cursor ?? '',
+          (await loadPage(followingActivityFeed, viewer, { limit: 3 }))
+            .cursor ?? '',
           'base64url',
         ).toString('utf8'),
       ),
-    ).toMatchObject({ feedId: MAEARTH_FOLLOWING_FEED_ID })
+    ).toMatchObject({ feedId: FOLLOWING_ACTIVITY_FEED_ID })
   })
 })

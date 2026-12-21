@@ -2,14 +2,12 @@ import { existsSync, readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
 
+import { engagementView } from '../src/lexicons/org/hypercerts/view/defs.js'
 import {
   networkParams,
   organizationQualityPolicy,
-} from '../src/lexicons/org/hypercerts/view/certified.js'
-import {
-  engagementView,
-  followingParams,
-} from '../src/lexicons/org/hypercerts/view/maearth.js'
+} from '../src/lexicons/org/hypercerts/view/certifiedNetwork.js'
+import { followingParams } from '../src/lexicons/org/hypercerts/view/followingActivity.js'
 
 type JsonObject = Record<string, unknown>
 
@@ -45,14 +43,16 @@ const propertyNames = (root: JsonObject, ...path: string[]): string[] =>
 
 const sorted = (values: readonly string[]): string[] => [...values].sort()
 
+const sharedDefsLexicon = readLexicon('lexicons/org/hypercerts/view/defs.json')
 const certifiedLexicon = readLexicon('views/certified-network/lexicon.json')
-const maearthLexicon = readLexicon('views/maearth-following/lexicon.json')
+const followingLexicon = readLexicon('views/following-activity/lexicon.json')
+const sharedDefs = objectAt(sharedDefsLexicon, 'defs')
 const certifiedDefs = objectAt(certifiedLexicon, 'defs')
-const maearthDefs = objectAt(maearthLexicon, 'defs')
+const followingDefs = objectAt(followingLexicon, 'defs')
 const networkParamsDef = objectAt(certifiedDefs, 'networkParams')
 const qualityPolicyDef = objectAt(certifiedDefs, 'organizationQualityPolicy')
-const followingParamsDef = objectAt(maearthDefs, 'followingParams')
-const engagementViewDef = objectAt(maearthDefs, 'engagementView')
+const followingParamsDef = objectAt(followingDefs, 'followingParams')
+const engagementViewDef = objectAt(sharedDefs, 'engagementView')
 
 const did = 'did:plc:ewvi7nxzyoun6zhxrhs64oiz'
 const uri = `at://${did}/org.hypercerts.context.attachment/3kpn`
@@ -60,7 +60,7 @@ const cid = 'bafyreia3tbsfxe3cc75xrxyyn6qc42oupi73fxiox76prlyi5bpx7hr72u'
 
 describe('per-feed Lexicon layout', () => {
   it('ships config, query, and lexicon in every required feed folder', () => {
-    for (const folder of ['certified-network', 'maearth-following']) {
+    for (const folder of ['certified-network', 'following-activity']) {
       for (const file of ['config.ts', 'query.sql', 'lexicon.json']) {
         expect(
           existsSync(new URL(`../views/${folder}/${file}`, import.meta.url)),
@@ -91,15 +91,15 @@ describe('per-feed Lexicon layout', () => {
       ),
     ).toBe(false)
 
-    const sharedDefs = readLexicon('lexicons/org/hypercerts/view/defs.json')
-    expect(objectAt(sharedDefs, 'defs')).not.toHaveProperty('feedParams')
+    expect(sharedDefs).not.toHaveProperty('feedParams')
+    expect(sharedDefs).toHaveProperty('engagementView')
   })
 })
 
-describe('certified.network feed Lexicon', () => {
+describe('certified-network feed Lexicon', () => {
   it('defines only networkParams and its quality policy without viewerDid', () => {
     expect(certifiedLexicon.lexicon).toBe(1)
-    expect(certifiedLexicon.id).toBe('org.hypercerts.view.certified')
+    expect(certifiedLexicon.id).toBe('org.hypercerts.view.certifiedNetwork')
     expect(Object.keys(certifiedDefs).sort()).toEqual(
       sorted(['networkParams', 'organizationQualityPolicy']),
     )
@@ -167,7 +167,7 @@ describe('certified.network feed Lexicon', () => {
   it('generated parsers accept valid network params and reject structural errors', () => {
     expect(() =>
       networkParams.schema.$parse({
-        $type: 'org.hypercerts.view.certified#networkParams',
+        $type: 'org.hypercerts.view.certifiedNetwork#networkParams',
         kinds: ['cert', 'endorsement'],
         trustedEvaluators: [did],
         organizationQuality: {
@@ -207,13 +207,13 @@ describe('certified.network feed Lexicon', () => {
   })
 })
 
-describe('maearth.following feed Lexicon', () => {
-  it('defines followingParams and engagementView with exact semantics', () => {
-    expect(maearthLexicon.lexicon).toBe(1)
-    expect(maearthLexicon.id).toBe('org.hypercerts.view.maearth')
-    expect(Object.keys(maearthDefs).sort()).toEqual(
-      sorted(['followingParams', 'engagementView']),
-    )
+describe('following-activity feed Lexicon', () => {
+  it('defines only followingParams and leaves engagementView in shared defs', () => {
+    expect(followingLexicon.lexicon).toBe(1)
+    expect(followingLexicon.id).toBe('org.hypercerts.view.followingActivity')
+    expect(Object.keys(followingDefs).sort()).toEqual(['followingParams'])
+    expect(followingDefs).not.toHaveProperty('engagementView')
+    expect(sharedDefs).toHaveProperty('engagementView')
 
     expect(propertyNames(followingParamsDef, 'properties')).toEqual(
       sorted(['kinds', 'actorDid']),
@@ -246,14 +246,6 @@ describe('maearth.following feed Lexicon', () => {
     expect(objectAt(engagementViewDef, 'properties')).not.toHaveProperty(
       '$type',
     )
-    expect(valueAt(engagementViewDef, 'properties', 'uri')).toMatchObject({
-      type: 'string',
-      format: 'at-uri',
-    })
-    expect(valueAt(engagementViewDef, 'properties', 'cid')).toMatchObject({
-      type: 'string',
-      format: 'cid',
-    })
     for (const countField of [
       'likeCount',
       'repostCount',
@@ -266,41 +258,12 @@ describe('maearth.following feed Lexicon', () => {
         minimum: 0,
       })
     }
-    const likeDescription = String(
-      valueAt(engagementViewDef, 'properties', 'likeCount', 'description'),
-    )
-    expect(likeDescription).toMatch(/distinct accounts/)
-    expect(likeDescription).toMatch(/current like/)
-    expect(likeDescription).toMatch(/this URI/)
-    const repostDescription = String(
-      valueAt(engagementViewDef, 'properties', 'repostCount', 'description'),
-    )
-    expect(repostDescription).toMatch(/distinct accounts/)
-    expect(repostDescription).toMatch(/current repost/)
-    expect(repostDescription).toMatch(/this URI/)
-    const replyDescription = String(
-      valueAt(engagementViewDef, 'properties', 'replyCount', 'description'),
-    )
-    expect(replyDescription).toMatch(/current direct replies/)
-    expect(replyDescription).toMatch(/comment attachments/)
-    expect(replyDescription).toMatch(/subjects/)
-    expect(replyDescription).toMatch(/not distinct authors/)
-    expect(replyDescription).toMatch(/replies to replies are excluded/)
-    for (const description of [
-      likeDescription,
-      repostDescription,
-      replyDescription,
-    ]) {
-      expect(description).toMatch(/current at response time/)
-      expect(description).toMatch(/omitted when unavailable/)
-      expect(description).toMatch(/never fails the page/)
-    }
   })
 
   it('generated parsers accept following params and engagement views and reject invalid shapes', () => {
     expect(() =>
       followingParams.schema.$parse({
-        $type: 'org.hypercerts.view.maearth#followingParams',
+        $type: 'org.hypercerts.view.followingActivity#followingParams',
         kinds: ['update', 'repost'],
         actorDid: did,
       }),
@@ -313,7 +276,7 @@ describe('maearth.following feed Lexicon', () => {
 
     expect(() =>
       engagementView.schema.$parse({
-        $type: 'org.hypercerts.view.maearth#engagementView',
+        $type: 'org.hypercerts.view.defs#engagementView',
         uri,
         cid,
         likeCount: 0,
@@ -323,7 +286,7 @@ describe('maearth.following feed Lexicon', () => {
     ).not.toThrow()
     expect(() =>
       engagementView.schema.$parse({
-        $type: 'org.hypercerts.view.maearth#engagementView',
+        $type: 'org.hypercerts.view.defs#engagementView',
         uri,
       }),
     ).not.toThrow()

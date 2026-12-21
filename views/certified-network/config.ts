@@ -11,6 +11,7 @@ import {
 } from '../../src/views/refs.js'
 import {
   defineSqlViewFeed,
+  type ViewFeedFactoryOptions,
   type ViewSqlRuntime,
 } from '../../src/views/sql-feed.js'
 import type {
@@ -23,9 +24,9 @@ import type {
   ViewRecordViewsConfig,
 } from '../../src/views/types.js'
 
-export const CERTIFIED_NETWORK_FEED_ID = 'certified.network' as const
+export const CERTIFIED_NETWORK_FEED_ID = 'certified-network' as const
 export const CERTIFIED_NETWORK_PARAMS_TYPE =
-  'org.hypercerts.view.certified#networkParams' as const
+  'org.hypercerts.view.certifiedNetwork#networkParams' as const
 
 export const CERTIFIED_NETWORK_KINDS = [
   'cert',
@@ -65,7 +66,7 @@ export interface CertifiedNetworkViewQueryRow extends QueryResultRow {
 
 const metadataInvariantError = (): Error =>
   new Error(
-    'View certified.network query metadata invariant failed: a selected row omitted URI, actor DID, kind, or sort value; verify the SQL projection before serving view feed requests.',
+    'View certified-network query metadata invariant failed: a selected row omitted URI, actor DID, kind, or sort value; verify the SQL projection before serving view feed requests.',
   )
 
 /** Maps one selected SQL row into itemView fields, omitting malformed optional data per field. */
@@ -132,12 +133,17 @@ const GROUPING: ViewGroupingConfig = {
 }
 
 const RECORD_VIEWS: ViewRecordViewsConfig = {
-  shared: ['recordViewBasic', 'activityView', 'collectionView', 'updateView'],
+  shared: [
+    'recordViewBasic',
+    'activityRecordView',
+    'collectionRecordView',
+    'updateRecordView',
+  ],
   custom: [],
 }
 
 /**
- * Builds the certified.network view feed over one read-only SQL runtime.
+ * Builds the certified-network view feed over one read-only SQL runtime.
  *
  * Fixed bind order:
  * $1 viewer DID, $2 trusted evaluator DIDs, $3 quality policy present,
@@ -180,3 +186,10 @@ export const createCertifiedNetworkFeed = (
     },
     mapRow: mapCertifiedNetworkViewRow,
   })
+
+/** Uniform factory entry point used by the generated production view feed registry. */
+export const createViewFeed = (
+  runtime: ViewSqlRuntime<CertifiedNetworkViewQueryRow>,
+  options: ViewFeedFactoryOptions,
+): ViewFeedConfig =>
+  createCertifiedNetworkFeed(runtime, options.trustedQualityLabelerDids)

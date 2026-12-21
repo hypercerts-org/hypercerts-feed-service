@@ -3,7 +3,7 @@ import { join, relative, sep } from 'node:path'
 
 const REQUIRED_FEED_FILES = ['config.ts', 'query.sql', 'lexicon.json']
 const VIEW_LEXICON_ID_PREFIX = 'org.hypercerts.view.'
-const SEGMENT_PATTERN = /^[A-Za-z0-9-]+$/
+const FEED_FOLDER_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 const relativePath = (repositoryRoot, path) =>
   relative(repositoryRoot, path).split(sep).join('/')
@@ -46,24 +46,19 @@ const parseLexicon = async (repositoryRoot, path) => {
   return { path: displayPath, id: value.id, document: value }
 }
 
-const ensureUniqueLeafId = (id, sourcePath) => {
-  const segments = id.split('.')
-  if (
-    segments.length < 4 ||
-    !id.startsWith(VIEW_LEXICON_ID_PREFIX) ||
-    segments.some(
-      (segment) =>
-        segment.length === 0 ||
-        segment === '.' ||
-        segment === '..' ||
-        !SEGMENT_PATTERN.test(segment),
+const camelCaseFeedName = (feedName) =>
+  feedName
+    .split('-')
+    .map((segment, index) =>
+      index === 0
+        ? segment
+        : `${segment.charAt(0).toUpperCase()}${segment.slice(1)}`,
     )
-  ) {
-    throw new Error(
-      `Lexicon file ${sourcePath} declares id ${JSON.stringify(id)}; per-feed view Lexicons must use a valid id under ${VIEW_LEXICON_ID_PREFIX} so their generated modules land under src/lexicons/org/hypercerts/view.`,
-    )
-  }
-}
+    .join('')
+
+/** Canonical feed Lexicon id for a kebab-case feed folder name. */
+export const feedLexiconId = (feedName) =>
+  `${VIEW_LEXICON_ID_PREFIX}${camelCaseFeedName(feedName)}`
 
 const readDirectory = async (repositoryRoot, path, label) => {
   try {
@@ -152,11 +147,21 @@ export const discoverViewLexicons = async (repositoryRoot) => {
     .sort()
 
   for (const feedName of feedNames) {
+    if (!FEED_FOLDER_PATTERN.test(feedName)) {
+      throw new Error(
+        `View feed folder views/${feedName} is not kebab-case; rename it to lowercase words separated by single hyphens (for example certified-network) before running codegen.`,
+      )
+    }
     const feedDirectory = join(viewsDirectory, feedName)
     await ensureRequiredFeedFiles(repositoryRoot, feedDirectory, feedName)
     const lexiconsDirectory = join(feedDirectory, 'lexicon.json')
     const lexicon = await parseLexicon(repositoryRoot, lexiconsDirectory)
-    ensureUniqueLeafId(lexicon.id, lexicon.path)
+    const expectedId = feedLexiconId(feedName)
+    if (lexicon.id !== expectedId) {
+      throw new Error(
+        `View feed folder views/${feedName} declares Lexicon id ${JSON.stringify(lexicon.id)}, but its folder name requires ${JSON.stringify(expectedId)}; set views/${feedName}/lexicon.json id to ${JSON.stringify(expectedId)} or rename the folder to match the id.`,
+      )
+    }
     const duplicate = seenIds.get(lexicon.id)
     if (duplicate !== undefined) {
       throw new Error(
@@ -177,4 +182,4 @@ export const discoverViewLexicons = async (repositoryRoot) => {
 }
 
 /** Relative path under a Lexicon staging root derived from a Lexicon id. */
-export const lexiconStagingPath = (id) => `${id.split('.').join('/')}.json`
+export const lexiconStagingPath = (id) => `${id.replaceAll('.', '/')}.json`

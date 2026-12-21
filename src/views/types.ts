@@ -50,7 +50,10 @@ export interface ViewGroupingConfig {
 
 /** Shared record view variants a feed may hydrate. */
 export type SharedRecordViewType =
-  'recordViewBasic' | 'activityView' | 'collectionView' | 'updateView'
+  | 'recordViewBasic'
+  | 'activityRecordView'
+  | 'collectionRecordView'
+  | 'updateRecordView'
 
 /** Record view variants supported by one feed, including feed-owned custom views. */
 export interface ViewRecordViewsConfig {
@@ -125,6 +128,7 @@ export interface ViewInfo {
   readonly kinds: readonly ViewKind[]
   readonly params: readonly ViewParamInfo[]
   readonly paramsType: string
+  readonly recordTypes: readonly string[]
 }
 
 /** Public describeViews response. */

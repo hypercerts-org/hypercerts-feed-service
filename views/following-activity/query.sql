@@ -13,6 +13,16 @@ patterns AS NOT MATERIALIZED (
     'app.certified.graph.entityFollow'::text AS entity_follow_nsid,
     'app.certified.feed.repost'::text AS repost_nsid,
     'org.hypercerts.collection'::text AS collection_nsid,
+    -- JSON keys, JSON type names, kind/value literals, and the Postgres type
+    -- name read by this statement, named once for the whole statement.
+    'subject'::text AS subject_key,
+    'subjects'::text AS subjects_key,
+    '$type'::text AS type_key,
+    'jsonb'::text AS jsonb_type,
+    'string'::text AS string_type,
+    'array'::text AS array_type,
+    'update'::text AS update_value,
+    'timestamptz'::text AS timestamptz_type,
     -- The sort value is returned to clients and re-read as a cursor, so every
     -- effective timestamp must render as a valid four-digit-year atproto datetime.
     -- This floor applies to createdAt and indexed_at; the cutoff below keeps the
@@ -24,25 +34,25 @@ patterns AS NOT MATERIALIZED (
 ),
 -- Decode only the viewer's own graph records (did-first); never cap the resolved scope.
 viewer_graph AS MATERIALIZED (
-  SELECT source.collection, decoded.value->'subject' AS subject,
-    decoded.value->>'subject' AS subject_text, decoded.value->'via' AS via
+  SELECT source.collection, decoded.value->patterns.subject_key AS subject,
+    decoded.value->>patterns.subject_key AS subject_text, decoded.value->'via' AS via
   FROM happyview_records AS source
   CROSS JOIN patterns
   CROSS JOIN LATERAL (
-    SELECT CASE WHEN pg_input_is_valid(source.record, 'jsonb')
+    SELECT CASE WHEN pg_input_is_valid(source.record, patterns.jsonb_type)
       THEN source.record::jsonb ELSE NULL::jsonb END AS value
     OFFSET 0
   ) AS decoded
   WHERE source.did = $1
     AND source.collection IN (patterns.follow_nsid, patterns.entity_follow_nsid)
-    AND decoded.value->>'$type' = source.collection
+    AND decoded.value->>patterns.type_key = source.collection
 ),
 followed_accounts AS MATERIALIZED (
   SELECT DISTINCT subject_text AS did
   FROM viewer_graph CROSS JOIN patterns
   WHERE collection = patterns.follow_nsid
     AND (via IS NULL OR via = 'null'::jsonb)
-    AND jsonb_typeof(subject) = 'string'
+    AND jsonb_typeof(subject) = patterns.string_type
     AND length(subject_text) <= 2048
     AND subject_text ~ patterns.did
 ),
@@ -52,8 +62,8 @@ followed_project_candidates AS MATERIALIZED (
   FROM viewer_graph CROSS JOIN patterns
   WHERE collection = patterns.entity_follow_nsid
     AND (via IS NULL OR via = 'null'::jsonb)
-    AND subject->>'$type' = 'app.certified.defs#recordSubject'
-    AND jsonb_typeof(subject->'uri') = 'string'
+    AND subject->>patterns.type_key = 'app.certified.defs#recordSubject'
+    AND jsonb_typeof(subject->'uri') = patterns.string_type
     AND length(subject->>'uri') <= 8192
     AND subject->>'uri' ~ patterns.project_uri
 ),
@@ -68,7 +78,7 @@ followed_projects AS MATERIALIZED (
     ON source.uri = candidate.uri
     AND source.collection = patterns.collection_nsid
   CROSS JOIN LATERAL (
-    SELECT CASE WHEN pg_input_is_valid(source.record, 'jsonb')
+    SELECT CASE WHEN pg_input_is_valid(source.record, patterns.jsonb_type)
       THEN source.record::jsonb ELSE NULL::jsonb END AS value
     OFFSET 0
   ) AS project
@@ -83,11 +93,11 @@ project_subject_targets AS MATERIALIZED (
   SELECT item.identifier->>'uri' AS subject_uri, followed_projects.uri AS project_uri
   FROM followed_projects CROSS JOIN patterns
   CROSS JOIN LATERAL jsonb_array_elements(
-    CASE WHEN jsonb_typeof(followed_projects.items) = 'array'
+    CASE WHEN jsonb_typeof(followed_projects.items) = patterns.array_type
       THEN followed_projects.items ELSE '[]'::jsonb END
   ) AS element
   CROSS JOIN LATERAL (SELECT element->'itemIdentifier' AS identifier) AS item
-  WHERE jsonb_typeof(item.identifier->'uri') = 'string'
+  WHERE jsonb_typeof(item.identifier->'uri') = patterns.string_type
     AND length(item.identifier->>'uri') <= 8192
     AND item.identifier->>'uri' ~ patterns.activity_uri
 ),
@@ -107,7 +117,7 @@ selected_kinds AS MATERIALIZED (
   SELECT kind.collection, kind.has_targets
   FROM patterns
   CROSS JOIN LATERAL (VALUES
-    ('update', patterns.attachment_nsid,
+    (patterns.update_value, patterns.attachment_nsid,
       EXISTS (SELECT 1 FROM project_subject_uris)),
     ('project-follow', patterns.entity_follow_nsid,
       EXISTS (SELECT 1 FROM followed_projects)),
@@ -126,8 +136,9 @@ author_rows AS (
   CROSS JOIN selected_kinds AS kind
   JOIN happyview_records AS source
     ON source.did = member.did AND source.collection = kind.collection
+  CROSS JOIN patterns
   CROSS JOIN LATERAL (
-    SELECT CASE WHEN pg_input_is_valid(source.record, 'jsonb')
+    SELECT CASE WHEN pg_input_is_valid(source.record, patterns.jsonb_type)
       THEN source.record::jsonb ELSE NULL::jsonb END AS value
     OFFSET 0
   ) AS decoded
@@ -144,7 +155,7 @@ target_rows AS MATERIALIZED (
   CROSS JOIN patterns
   JOIN happyview_records AS source ON source.collection = kind.collection
   CROSS JOIN LATERAL (
-    SELECT CASE WHEN pg_input_is_valid(source.record, 'jsonb')
+    SELECT CASE WHEN pg_input_is_valid(source.record, patterns.jsonb_type)
       THEN source.record::jsonb ELSE NULL::jsonb END AS value
     OFFSET 0
   ) AS decoded
@@ -154,17 +165,17 @@ target_rows AS MATERIALIZED (
       WHEN patterns.attachment_nsid THEN
         EXISTS (
           SELECT 1 FROM jsonb_array_elements(
-            CASE WHEN jsonb_typeof(decoded.value->'subjects') = 'array'
-              THEN decoded.value->'subjects' ELSE '[]'::jsonb END
+            CASE WHEN jsonb_typeof(decoded.value->patterns.subjects_key) = patterns.array_type
+              THEN decoded.value->patterns.subjects_key ELSE '[]'::jsonb END
           ) AS subject
           JOIN project_subject_uris AS target ON target.uri = subject->>'uri'
         )
         AND source.did NOT IN (SELECT did FROM members)
       WHEN patterns.entity_follow_nsid THEN
-        decoded.value->'subject'->>'uri' IN (SELECT uri FROM followed_projects)
+        decoded.value->patterns.subject_key->>'uri' IN (SELECT uri FROM followed_projects)
         AND source.did NOT IN (SELECT did FROM members)
       WHEN patterns.follow_nsid THEN
-        decoded.value->>'subject' IN (SELECT did FROM followed_accounts)
+        decoded.value->>patterns.subject_key IN (SELECT did FROM followed_accounts)
         AND source.did NOT IN (SELECT did FROM members)
       ELSE false
     END
@@ -177,10 +188,10 @@ candidates AS (
 classified AS (
   SELECT event.uri, event.cid, event.collection, event.did AS actor_did,
     event.indexed_at,
-    CASE WHEN jsonb_typeof(event.value->'createdAt') = 'string'
+    CASE WHEN jsonb_typeof(event.value->'createdAt') = patterns.string_type
       THEN event.value->>'createdAt' END AS raw_created_at,
     CASE event.collection
-      WHEN patterns.attachment_nsid THEN 'update'
+      WHEN patterns.attachment_nsid THEN patterns.update_value
       WHEN patterns.entity_follow_nsid THEN 'project-follow'
       WHEN patterns.follow_nsid THEN 'account-follow'
       WHEN patterns.repost_nsid THEN 'repost'
@@ -188,7 +199,7 @@ classified AS (
     CASE WHEN event.collection = patterns.repost_nsid
       THEN field.subject_uri END AS reposted_post_uri,
     CASE WHEN event.collection = patterns.repost_nsid
-      AND jsonb_typeof(field.subject->'cid') = 'string'
+      AND jsonb_typeof(field.subject->'cid') = patterns.string_type
       THEN field.subject->>'cid' END AS repost_subject_cid,
     -- Follow targets are the values the selection predicates below already
     -- validated; each follow kind exposes only its own target.
@@ -199,8 +210,8 @@ classified AS (
     CASE WHEN event.collection = patterns.attachment_nsid THEN (
       SELECT target.project_uri
       FROM jsonb_array_elements(
-        CASE WHEN jsonb_typeof(event.value->'subjects') = 'array'
-          THEN event.value->'subjects' ELSE '[]'::jsonb END
+        CASE WHEN jsonb_typeof(event.value->patterns.subjects_key) = patterns.array_type
+          THEN event.value->patterns.subjects_key ELSE '[]'::jsonb END
       ) WITH ORDINALITY AS listed(value, ordinality)
       JOIN project_subject_targets AS target
         ON target.subject_uri = listed.value->>'uri'
@@ -211,30 +222,30 @@ classified AS (
   CROSS JOIN patterns
   -- Each record's subject and via, projected once for the predicates below.
   CROSS JOIN LATERAL (
-    SELECT event.value->'subject' AS subject,
-      event.value->>'subject' AS subject_text,
-      event.value->'subject'->>'uri' AS subject_uri,
+    SELECT event.value->patterns.subject_key AS subject,
+      event.value->>patterns.subject_key AS subject_text,
+      event.value->patterns.subject_key->>'uri' AS subject_uri,
       event.value->'via' AS via
   ) AS field
-  WHERE event.value->>'$type' = event.collection
+  WHERE event.value->>patterns.type_key = event.collection
     AND CASE event.collection
       WHEN patterns.attachment_nsid THEN
-        event.value->>'contentType' = 'update'
+        event.value->>'contentType' = patterns.update_value
         AND (
           event.did = $1
           OR event.did IN (SELECT did FROM followed_accounts)
           OR EXISTS (
             SELECT 1 FROM jsonb_array_elements(
-              CASE WHEN jsonb_typeof(event.value->'subjects') = 'array'
-                THEN event.value->'subjects' ELSE '[]'::jsonb END
+              CASE WHEN jsonb_typeof(event.value->patterns.subjects_key) = patterns.array_type
+                THEN event.value->patterns.subjects_key ELSE '[]'::jsonb END
             ) AS listed(value)
             JOIN project_subject_uris AS target ON target.uri = listed.value->>'uri'
           )
         )
       WHEN patterns.entity_follow_nsid THEN
         (field.via IS NULL OR field.via = 'null'::jsonb)
-        AND field.subject->>'$type' = 'app.certified.defs#recordSubject'
-        AND jsonb_typeof(field.subject->'uri') = 'string'
+        AND field.subject->>patterns.type_key = 'app.certified.defs#recordSubject'
+        AND jsonb_typeof(field.subject->'uri') = patterns.string_type
         AND field.subject_uri ~ patterns.project_uri
         AND (
           field.subject_uri IN (SELECT uri FROM followed_projects)
@@ -244,7 +255,7 @@ classified AS (
               SELECT 1
               FROM happyview_records AS project_record
               CROSS JOIN LATERAL (
-                SELECT CASE WHEN pg_input_is_valid(project_record.record, 'jsonb')
+                SELECT CASE WHEN pg_input_is_valid(project_record.record, patterns.jsonb_type)
                   THEN project_record.record::jsonb ELSE NULL::jsonb END AS value
                 OFFSET 0
               ) AS project
@@ -256,7 +267,7 @@ classified AS (
         )
       WHEN patterns.follow_nsid THEN
         (field.via IS NULL OR field.via = 'null'::jsonb)
-        AND jsonb_typeof(field.subject) = 'string'
+        AND jsonb_typeof(field.subject) = patterns.string_type
         AND field.subject_text ~ patterns.did
         -- followedDid is returned and output-validated; an overlong DID would fail the page.
         AND length(field.subject_text) <= 2048
@@ -266,7 +277,7 @@ classified AS (
         )
       WHEN patterns.repost_nsid THEN
         event.did IN (SELECT did FROM followed_accounts)
-        AND jsonb_typeof(field.subject->'uri') = 'string'
+        AND jsonb_typeof(field.subject->'uri') = patterns.string_type
         AND field.subject_uri ~ patterns.post_uri
         -- repostedPostUri is output-validated as an at-uri. The pattern fixes the
         -- shape (so the whole URI stays under 8192 characters); this also bounds
@@ -274,7 +285,7 @@ classified AS (
         AND length(split_part(field.subject_uri, '/', 3)) <= 2048
         AND length(split_part(field.subject_uri, '/', 5)) <= 512
         AND split_part(field.subject_uri, '/', 5) NOT IN ('.', '..')
-        AND jsonb_typeof(field.subject->'cid') = 'string'
+        AND jsonb_typeof(field.subject->'cid') = patterns.string_type
         AND field.subject->>'cid' <> ''
       ELSE false
     END
@@ -285,15 +296,15 @@ parsed AS (
     event.followed_project_uri, event.followed_did, event.context_uri,
     CASE WHEN event.raw_created_at ~ patterns.rfc3339
       AND event.raw_created_at !~ '-00:00$'
-      AND pg_input_is_valid(event.raw_created_at, 'timestamptz')
+      AND pg_input_is_valid(event.raw_created_at, patterns.timestamptz_type)
       THEN event.raw_created_at END AS created_at,
     CASE WHEN event.raw_created_at ~ patterns.rfc3339
       AND event.raw_created_at !~ '-00:00$'
-      AND pg_input_is_valid(event.raw_created_at, 'timestamptz')
+      AND pg_input_is_valid(event.raw_created_at, patterns.timestamptz_type)
       THEN event.raw_created_at::timestamptz END AS created_ts,
     CASE WHEN (event.indexed_at ~ patterns.rfc3339 OR event.indexed_at ~ patterns.legacy)
       AND event.indexed_at !~ '-00(:00(:00)?)?$'
-      AND pg_input_is_valid(event.indexed_at, 'timestamptz')
+      AND pg_input_is_valid(event.indexed_at, patterns.timestamptz_type)
       THEN event.indexed_at::timestamptz END AS indexed_ts
   FROM classified AS event CROSS JOIN patterns
 ),

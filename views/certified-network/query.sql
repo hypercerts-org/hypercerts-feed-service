@@ -4,7 +4,25 @@ timestamp_patterns AS NOT MATERIALIZED (
     '^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$'::text AS rfc3339_timestamp_pattern,
     '-00:00$'::text AS rfc3339_unknown_offset_suffix_pattern,
     '^[0-9]{4}-[0-9]{2}-[0-9]{2} ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?[+-]([01][0-9]|2[0-3])(:[0-5][0-9](:[0-5][0-9])?)?$'::text AS postgres_timestamp_pattern,
-    '-00(:00(:00)?)?$'::text AS postgres_unknown_offset_suffix_pattern
+    '-00(:00(:00)?)?$'::text AS postgres_unknown_offset_suffix_pattern,
+    -- JSON keys, JSON type names, Postgres type names, and collections read by
+    -- this statement, named once for the whole statement.
+    'subject'::text AS subject_key,
+    'subjects'::text AS subjects_key,
+    'createdAt'::text AS created_at_key,
+    'allowedIssuers'::text AS allowed_issuers_key,
+    'response'::text AS response_key,
+    'jsonb'::text AS jsonb_type,
+    'string'::text AS string_type,
+    'array'::text AS array_type,
+    'object'::text AS object_type,
+    'timestamp with time zone'::text AS timestamp_type,
+    'app.certified.badge.award'::text AS award_nsid,
+    'org.hypercerts.collection'::text AS collection_nsid,
+    'org.hypercerts.claim.activity'::text AS activity_nsid,
+    'org.hypercerts.context.attachment'::text AS attachment_nsid,
+    'org.hypercerts.context.evaluation'::text AS evaluation_nsid,
+    'org.hypercerts.context.measurement'::text AS measurement_nsid
 ),
 -- =============================================================================
 -- Scope resolution
@@ -12,22 +30,23 @@ timestamp_patterns AS NOT MATERIALIZED (
 -- from trusted evaluators, then apply HappyView's current label projection.
 -- =============================================================================
 base_authors AS (
-  SELECT follow_json.value->>'subject' AS did
+  SELECT follow_json.value->>timestamp_pattern.subject_key AS did
   FROM happyview_records AS follow
+  CROSS JOIN timestamp_patterns AS timestamp_pattern
   CROSS JOIN LATERAL (
     SELECT CASE
-      WHEN pg_input_is_valid(follow.record, 'jsonb')
+      WHEN pg_input_is_valid(follow.record, timestamp_pattern.jsonb_type)
         THEN follow.record::jsonb
       ELSE NULL::jsonb
     END AS value
   ) AS follow_json
   WHERE follow.collection = 'app.certified.graph.follow'
     AND follow.did = $1
-    AND jsonb_typeof(follow_json.value->'subject') = 'string'
+    AND jsonb_typeof(follow_json.value->timestamp_pattern.subject_key) = timestamp_pattern.string_type
     -- Bound untrusted values and require the conservative DID shape accepted by
     -- this service before allowing them to expand the feed scope.
-    AND char_length(follow_json.value->>'subject') <= 2048
-    AND follow_json.value->>'subject' ~ '^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$'
+    AND char_length(follow_json.value->>timestamp_pattern.subject_key) <= 2048
+    AND follow_json.value->>timestamp_pattern.subject_key ~ '^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$'
 ),
 -- This rule is shared by evaluator scope expansion and visible award events.
 -- NOT MATERIALIZED lets PostgreSQL push each consumer's DID/URI filters into it.
@@ -35,11 +54,12 @@ valid_endorsement_awards AS NOT MATERIALIZED (
   SELECT
     award.*,
     award_json.value AS record_json,
-    award_json.value->'subject'->>'did' AS endorsement_subject_did
+    award_json.value->timestamp_pattern.subject_key->>'did' AS endorsement_subject_did
   FROM happyview_records AS award
+  CROSS JOIN timestamp_patterns AS timestamp_pattern
   CROSS JOIN LATERAL (
     SELECT CASE
-      WHEN pg_input_is_valid(award.record, 'jsonb')
+      WHEN pg_input_is_valid(award.record, timestamp_pattern.jsonb_type)
         THEN award.record::jsonb
       ELSE NULL::jsonb
     END AS value
@@ -51,25 +71,25 @@ valid_endorsement_awards AS NOT MATERIALIZED (
    AND definition.collection = 'app.certified.badge.definition'
   CROSS JOIN LATERAL (
     SELECT CASE
-      WHEN pg_input_is_valid(definition.record, 'jsonb')
+      WHEN pg_input_is_valid(definition.record, timestamp_pattern.jsonb_type)
         THEN definition.record::jsonb
       ELSE NULL::jsonb
     END AS value
   ) AS definition_json
-  WHERE award.collection = 'app.certified.badge.award'
+  WHERE award.collection = timestamp_pattern.award_nsid
     AND definition_json.value->>'badgeType' = 'endorsement'
     AND (
       -- Omitting allowedIssuers permits any issuer. When present, it must be an
       -- array containing this issuer; malformed values deliberately match none.
-      NOT (definition_json.value ? 'allowedIssuers')
+      NOT (definition_json.value ? timestamp_pattern.allowed_issuers_key)
       OR (
-        jsonb_typeof(definition_json.value->'allowedIssuers') = 'array'
+        jsonb_typeof(definition_json.value->timestamp_pattern.allowed_issuers_key) = timestamp_pattern.array_type
         AND EXISTS (
           SELECT 1
           FROM jsonb_array_elements_text(
             CASE
-              WHEN jsonb_typeof(definition_json.value->'allowedIssuers') = 'array'
-                THEN definition_json.value->'allowedIssuers'
+              WHEN jsonb_typeof(definition_json.value->timestamp_pattern.allowed_issuers_key) = timestamp_pattern.array_type
+                THEN definition_json.value->timestamp_pattern.allowed_issuers_key
               ELSE '[]'::jsonb
             END
           ) AS issuer(did)
@@ -78,21 +98,21 @@ valid_endorsement_awards AS NOT MATERIALIZED (
       )
     )
     -- Only account-target endorsements affect scope or appear as feed events.
-    AND jsonb_typeof(award_json.value->'subject') = 'object'
-    AND award_json.value->'subject'->>'$type' = 'app.certified.defs#did'
-    AND jsonb_typeof(award_json.value->'subject'->'did') = 'string'
-    AND char_length(award_json.value->'subject'->>'did') <= 2048
-    AND award_json.value->'subject'->>'did' ~ '^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$'
+    AND jsonb_typeof(award_json.value->timestamp_pattern.subject_key) = timestamp_pattern.object_type
+    AND award_json.value->timestamp_pattern.subject_key->>'$type' = 'app.certified.defs#did'
+    AND jsonb_typeof(award_json.value->timestamp_pattern.subject_key->'did') = timestamp_pattern.string_type
+    AND char_length(award_json.value->timestamp_pattern.subject_key->>'did') <= 2048
+    AND award_json.value->timestamp_pattern.subject_key->>'did' ~ '^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$'
     -- Self-endorsements neither expand scope nor produce feed events.
-    AND award.did <> award_json.value->'subject'->>'did'
+    AND award.did <> award_json.value->timestamp_pattern.subject_key->>'did'
     AND COALESCE(
       (
-        SELECT response_json.value->>'response'
+        SELECT response_json.value->>timestamp_pattern.response_key
         FROM happyview_records AS response
         CROSS JOIN timestamp_patterns AS timestamp_pattern
         CROSS JOIN LATERAL (
           SELECT CASE
-            WHEN pg_input_is_valid(response.record, 'jsonb')
+            WHEN pg_input_is_valid(response.record, timestamp_pattern.jsonb_type)
               THEN response.record::jsonb
             ELSE NULL::jsonb
           END AS value
@@ -104,7 +124,7 @@ valid_endorsement_awards AS NOT MATERIALIZED (
               OR response.indexed_at ~ timestamp_pattern.postgres_timestamp_pattern
             )
               AND response.indexed_at !~ timestamp_pattern.postgres_unknown_offset_suffix_pattern
-              AND pg_input_is_valid(response.indexed_at, 'timestamp with time zone')
+              AND pg_input_is_valid(response.indexed_at, timestamp_pattern.timestamp_type)
               THEN CASE
                 WHEN isfinite(response.indexed_at::timestamptz)
                   THEN response.indexed_at::timestamptz
@@ -116,25 +136,25 @@ valid_endorsement_awards AS NOT MATERIALIZED (
         CROSS JOIN LATERAL (
           SELECT COALESCE(
             CASE
-              WHEN jsonb_typeof(response_json.value->'createdAt') = 'string'
-                AND response_json.value->>'createdAt' ~ timestamp_pattern.rfc3339_timestamp_pattern
-                AND response_json.value->>'createdAt' !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
+              WHEN jsonb_typeof(response_json.value->timestamp_pattern.created_at_key) = timestamp_pattern.string_type
+                AND response_json.value->>timestamp_pattern.created_at_key ~ timestamp_pattern.rfc3339_timestamp_pattern
+                AND response_json.value->>timestamp_pattern.created_at_key !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
                 AND pg_input_is_valid(
-                  response_json.value->>'createdAt',
-                  'timestamp with time zone'
+                  response_json.value->>timestamp_pattern.created_at_key,
+                  timestamp_pattern.timestamp_type
                 )
-                THEN (response_json.value->>'createdAt')::timestamptz
+                THEN (response_json.value->>timestamp_pattern.created_at_key)::timestamptz
               ELSE NULL::timestamptz
             END,
             response_indexed_at.value
           ) AS effective_at
         ) AS response_time
         WHERE response.collection = 'app.certified.badge.response'
-          AND response.did = award_json.value->'subject'->>'did'
+          AND response.did = award_json.value->timestamp_pattern.subject_key->>'did'
           AND response_json.value->'badgeAward'->>'uri' = award.uri
           AND response_json.value->'badgeAward'->>'cid' = award.cid
-          AND response_json.value->>'response' IS NOT NULL
-          AND response_json.value->>'response' <> ''
+          AND response_json.value->>timestamp_pattern.response_key IS NOT NULL
+          AND response_json.value->>timestamp_pattern.response_key <> ''
           AND response_time.effective_at IS NOT NULL
         -- Compare validated timestamp values, never the stored text lexically.
         ORDER BY
@@ -179,7 +199,7 @@ active_quality_labels AS (
         OR label.cts ~ timestamp_pattern.postgres_timestamp_pattern
       )
         AND label.cts !~ timestamp_pattern.postgres_unknown_offset_suffix_pattern
-        AND pg_input_is_valid(label.cts, 'timestamp with time zone')
+        AND pg_input_is_valid(label.cts, timestamp_pattern.timestamp_type)
         THEN isfinite(label.cts::timestamptz)
       ELSE false
     END
@@ -190,7 +210,7 @@ active_quality_labels AS (
         OR label.exp ~ timestamp_pattern.postgres_timestamp_pattern
       )
         AND label.exp !~ timestamp_pattern.postgres_unknown_offset_suffix_pattern
-        AND pg_input_is_valid(label.exp, 'timestamp with time zone')
+        AND pg_input_is_valid(label.exp, timestamp_pattern.timestamp_type)
         THEN isfinite(label.exp::timestamptz)
           AND label.exp::timestamptz > NOW()
       ELSE false
@@ -235,13 +255,13 @@ project_pairs AS (
     activity.cid AS activity_cid,
     item.ordinality AS item_ordinal
   FROM resolved_scope AS scoped
+  CROSS JOIN timestamp_patterns AS timestamp_pattern
   JOIN happyview_records AS collection_record
     ON collection_record.did = scoped.did
-   AND collection_record.collection = 'org.hypercerts.collection'
-  CROSS JOIN timestamp_patterns AS timestamp_pattern
+   AND collection_record.collection = timestamp_pattern.collection_nsid
   CROSS JOIN LATERAL (
     SELECT CASE
-      WHEN pg_input_is_valid(collection_record.record, 'jsonb')
+      WHEN pg_input_is_valid(collection_record.record, timestamp_pattern.jsonb_type)
         THEN collection_record.record::jsonb
       ELSE NULL::jsonb
     END AS value
@@ -253,7 +273,7 @@ project_pairs AS (
         OR collection_record.indexed_at ~ timestamp_pattern.postgres_timestamp_pattern
       )
         AND collection_record.indexed_at !~ timestamp_pattern.postgres_unknown_offset_suffix_pattern
-        AND pg_input_is_valid(collection_record.indexed_at, 'timestamp with time zone')
+        AND pg_input_is_valid(collection_record.indexed_at, timestamp_pattern.timestamp_type)
         THEN CASE
           WHEN isfinite(collection_record.indexed_at::timestamptz)
             THEN collection_record.indexed_at::timestamptz
@@ -265,14 +285,14 @@ project_pairs AS (
   CROSS JOIN LATERAL (
     SELECT COALESCE(
       CASE
-        WHEN jsonb_typeof(collection_json.value->'createdAt') = 'string'
-          AND collection_json.value->>'createdAt' ~ timestamp_pattern.rfc3339_timestamp_pattern
-          AND collection_json.value->>'createdAt' !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
+        WHEN jsonb_typeof(collection_json.value->timestamp_pattern.created_at_key) = timestamp_pattern.string_type
+          AND collection_json.value->>timestamp_pattern.created_at_key ~ timestamp_pattern.rfc3339_timestamp_pattern
+          AND collection_json.value->>timestamp_pattern.created_at_key !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
           AND pg_input_is_valid(
-            collection_json.value->>'createdAt',
-            'timestamp with time zone'
+            collection_json.value->>timestamp_pattern.created_at_key,
+            timestamp_pattern.timestamp_type
           )
-          THEN (collection_json.value->>'createdAt')::timestamptz
+          THEN (collection_json.value->>timestamp_pattern.created_at_key)::timestamptz
         ELSE NULL::timestamptz
       END,
       collection_indexed_at.value
@@ -280,7 +300,7 @@ project_pairs AS (
   ) AS collection_time
   CROSS JOIN LATERAL jsonb_array_elements(
     CASE
-      WHEN jsonb_typeof(collection_json.value->'items') = 'array'
+      WHEN jsonb_typeof(collection_json.value->'items') = timestamp_pattern.array_type
         THEN collection_json.value->'items'
       ELSE '[]'::jsonb
     END
@@ -288,11 +308,11 @@ project_pairs AS (
   JOIN happyview_records AS activity
     ON activity.uri = item.value->'itemIdentifier'->>'uri'
    AND activity.cid = item.value->'itemIdentifier'->>'cid'
-   AND activity.collection = 'org.hypercerts.claim.activity'
+   AND activity.collection = timestamp_pattern.activity_nsid
    AND activity.did = collection_record.did
   CROSS JOIN LATERAL (
     SELECT CASE
-      WHEN pg_input_is_valid(activity.record, 'jsonb')
+      WHEN pg_input_is_valid(activity.record, timestamp_pattern.jsonb_type)
         THEN activity.record::jsonb
       ELSE NULL::jsonb
     END AS value
@@ -304,7 +324,7 @@ project_pairs AS (
         OR activity.indexed_at ~ timestamp_pattern.postgres_timestamp_pattern
       )
         AND activity.indexed_at !~ timestamp_pattern.postgres_unknown_offset_suffix_pattern
-        AND pg_input_is_valid(activity.indexed_at, 'timestamp with time zone')
+        AND pg_input_is_valid(activity.indexed_at, timestamp_pattern.timestamp_type)
         THEN CASE
           WHEN isfinite(activity.indexed_at::timestamptz)
             THEN activity.indexed_at::timestamptz
@@ -316,14 +336,14 @@ project_pairs AS (
   CROSS JOIN LATERAL (
     SELECT COALESCE(
       CASE
-        WHEN jsonb_typeof(activity_json.value->'createdAt') = 'string'
-          AND activity_json.value->>'createdAt' ~ timestamp_pattern.rfc3339_timestamp_pattern
-          AND activity_json.value->>'createdAt' !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
+        WHEN jsonb_typeof(activity_json.value->timestamp_pattern.created_at_key) = timestamp_pattern.string_type
+          AND activity_json.value->>timestamp_pattern.created_at_key ~ timestamp_pattern.rfc3339_timestamp_pattern
+          AND activity_json.value->>timestamp_pattern.created_at_key !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
           AND pg_input_is_valid(
-            activity_json.value->>'createdAt',
-            'timestamp with time zone'
+            activity_json.value->>timestamp_pattern.created_at_key,
+            timestamp_pattern.timestamp_type
           )
-          THEN (activity_json.value->>'createdAt')::timestamptz
+          THEN (activity_json.value->>timestamp_pattern.created_at_key)::timestamptz
         ELSE NULL::timestamptz
       END,
       activity_indexed_at.value
@@ -371,7 +391,7 @@ eligible_records AS (
   CROSS JOIN timestamp_patterns AS timestamp_pattern
   CROSS JOIN LATERAL (
     SELECT CASE
-      WHEN pg_input_is_valid(source.record, 'jsonb')
+      WHEN pg_input_is_valid(source.record, timestamp_pattern.jsonb_type)
         THEN source.record::jsonb
       ELSE NULL::jsonb
     END AS value
@@ -383,7 +403,7 @@ eligible_records AS (
         OR source.indexed_at ~ timestamp_pattern.postgres_timestamp_pattern
       )
         AND source.indexed_at !~ timestamp_pattern.postgres_unknown_offset_suffix_pattern
-        AND pg_input_is_valid(source.indexed_at, 'timestamp with time zone')
+        AND pg_input_is_valid(source.indexed_at, timestamp_pattern.timestamp_type)
         THEN CASE
           WHEN isfinite(source.indexed_at::timestamptz)
             THEN source.indexed_at::timestamptz
@@ -395,14 +415,14 @@ eligible_records AS (
   CROSS JOIN LATERAL (
     SELECT COALESCE(
       CASE
-        WHEN jsonb_typeof(source_json.value->'createdAt') = 'string'
-          AND source_json.value->>'createdAt' ~ timestamp_pattern.rfc3339_timestamp_pattern
-          AND source_json.value->>'createdAt' !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
+        WHEN jsonb_typeof(source_json.value->timestamp_pattern.created_at_key) = timestamp_pattern.string_type
+          AND source_json.value->>timestamp_pattern.created_at_key ~ timestamp_pattern.rfc3339_timestamp_pattern
+          AND source_json.value->>timestamp_pattern.created_at_key !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
           AND pg_input_is_valid(
-            source_json.value->>'createdAt',
-            'timestamp with time zone'
+            source_json.value->>timestamp_pattern.created_at_key,
+            timestamp_pattern.timestamp_type
           )
-          THEN (source_json.value->>'createdAt')::timestamptz
+          THEN (source_json.value->>timestamp_pattern.created_at_key)::timestamptz
         ELSE NULL::timestamptz
       END,
       source_indexed_at.value
@@ -410,17 +430,17 @@ eligible_records AS (
   ) AS source_time
   WHERE source_time.effective_at IS NOT NULL
     AND (
-      source.collection <> 'org.hypercerts.claim.activity'
+      source.collection <> timestamp_pattern.activity_nsid
       OR NOT EXISTS (
         SELECT 1 FROM paired_activities WHERE paired_activities.uri = source.uri
       )
     )
     AND (
-      source.collection <> 'org.hypercerts.context.attachment'
+      source.collection <> timestamp_pattern.attachment_nsid
       OR source_json.value->>'contentType' = 'update'
     )
     AND (
-      source.collection <> 'app.certified.badge.award'
+      source.collection <> timestamp_pattern.award_nsid
       OR EXISTS (
         SELECT 1
         FROM valid_endorsement_awards AS award
@@ -441,86 +461,86 @@ classified_events AS (
     source.collection,
     source.did AS actor_did,
     CASE source.collection
-      WHEN 'org.hypercerts.claim.activity' THEN 'cert'
-      WHEN 'org.hypercerts.collection' THEN
+      WHEN timestamp_pattern.activity_nsid THEN 'cert'
+      WHEN timestamp_pattern.collection_nsid THEN
         CASE
           WHEN EXISTS (
             SELECT 1 FROM paired_collections WHERE paired_collections.uri = source.uri
           ) THEN 'project-with-cert'
           ELSE 'collection'
         END
-      WHEN 'org.hypercerts.context.evaluation' THEN 'evaluation'
-      WHEN 'org.hypercerts.context.measurement' THEN 'measurement'
-      WHEN 'org.hypercerts.context.attachment' THEN 'update'
-      WHEN 'app.certified.badge.award' THEN 'endorsement'
+      WHEN timestamp_pattern.evaluation_nsid THEN 'evaluation'
+      WHEN timestamp_pattern.measurement_nsid THEN 'measurement'
+      WHEN timestamp_pattern.attachment_nsid THEN 'update'
+      WHEN timestamp_pattern.award_nsid THEN 'endorsement'
     END AS kind,
     source.effective_at,
     CASE
-      WHEN jsonb_typeof(source.record_json->'createdAt') = 'string'
-        AND source.record_json->>'createdAt' ~ timestamp_pattern.rfc3339_timestamp_pattern
-        AND source.record_json->>'createdAt' !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
+      WHEN jsonb_typeof(source.record_json->timestamp_pattern.created_at_key) = timestamp_pattern.string_type
+        AND source.record_json->>timestamp_pattern.created_at_key ~ timestamp_pattern.rfc3339_timestamp_pattern
+        AND source.record_json->>timestamp_pattern.created_at_key !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
         AND pg_input_is_valid(
-          source.record_json->>'createdAt',
-          'timestamp with time zone'
+          source.record_json->>timestamp_pattern.created_at_key,
+          timestamp_pattern.timestamp_type
         )
-      THEN source.record_json->>'createdAt'
+      THEN source.record_json->>timestamp_pattern.created_at_key
     END AS created_at,
     CASE
-      WHEN source.collection = 'app.certified.badge.award'
+      WHEN source.collection = timestamp_pattern.award_nsid
       THEN award.endorsement_subject_did
     END AS subject_did,
     CASE
-      WHEN source.collection = 'org.hypercerts.context.evaluation'
-        AND jsonb_typeof(source.record_json->'subject') = 'object'
-        AND jsonb_typeof(source.record_json->'subject'->'uri') = 'string'
-        AND char_length(source.record_json->'subject'->>'uri') <= 8192
-      THEN source.record_json->'subject'->>'uri'
-      WHEN source.collection = 'org.hypercerts.collection'
+      WHEN source.collection = timestamp_pattern.evaluation_nsid
+        AND jsonb_typeof(source.record_json->timestamp_pattern.subject_key) = timestamp_pattern.object_type
+        AND jsonb_typeof(source.record_json->timestamp_pattern.subject_key->'uri') = timestamp_pattern.string_type
+        AND char_length(source.record_json->timestamp_pattern.subject_key->>'uri') <= 8192
+      THEN source.record_json->timestamp_pattern.subject_key->>'uri'
+      WHEN source.collection = timestamp_pattern.collection_nsid
         AND pair.activity_uri IS NOT NULL
         AND char_length(pair.activity_uri) <= 8192
       THEN pair.activity_uri
     END AS subject_uri,
     CASE
-      WHEN source.collection = 'org.hypercerts.context.evaluation'
-        AND jsonb_typeof(source.record_json->'subject') = 'object'
-        AND jsonb_typeof(source.record_json->'subject'->'cid') = 'string'
-        AND char_length(source.record_json->'subject'->>'cid') <= 512
-      THEN source.record_json->'subject'->>'cid'
-      WHEN source.collection = 'org.hypercerts.collection'
+      WHEN source.collection = timestamp_pattern.evaluation_nsid
+        AND jsonb_typeof(source.record_json->timestamp_pattern.subject_key) = timestamp_pattern.object_type
+        AND jsonb_typeof(source.record_json->timestamp_pattern.subject_key->'cid') = timestamp_pattern.string_type
+        AND char_length(source.record_json->timestamp_pattern.subject_key->>'cid') <= 512
+      THEN source.record_json->timestamp_pattern.subject_key->>'cid'
+      WHEN source.collection = timestamp_pattern.collection_nsid
         AND pair.activity_cid IS NOT NULL
         AND char_length(pair.activity_cid) <= 512
       THEN pair.activity_cid
     END AS subject_cid,
     CASE
       WHEN source.collection IN (
-          'org.hypercerts.context.attachment',
-          'org.hypercerts.context.measurement'
+          timestamp_pattern.attachment_nsid,
+          timestamp_pattern.measurement_nsid
         )
-        AND jsonb_typeof(source.record_json->'subjects') = 'array'
-        AND jsonb_typeof(source.record_json->'subjects'->0) = 'object'
-        AND jsonb_typeof(source.record_json->'subjects'->0->'uri') = 'string'
-        AND char_length(source.record_json->'subjects'->0->>'uri') <= 8192
-      THEN source.record_json->'subjects'->0->>'uri'
+        AND jsonb_typeof(source.record_json->timestamp_pattern.subjects_key) = timestamp_pattern.array_type
+        AND jsonb_typeof(source.record_json->timestamp_pattern.subjects_key->0) = timestamp_pattern.object_type
+        AND jsonb_typeof(source.record_json->timestamp_pattern.subjects_key->0->'uri') = timestamp_pattern.string_type
+        AND char_length(source.record_json->timestamp_pattern.subjects_key->0->>'uri') <= 8192
+      THEN source.record_json->timestamp_pattern.subjects_key->0->>'uri'
     END AS context_uri,
     CASE
       WHEN source.collection IN (
-          'org.hypercerts.context.attachment',
-          'org.hypercerts.context.measurement'
+          timestamp_pattern.attachment_nsid,
+          timestamp_pattern.measurement_nsid
         )
-        AND jsonb_typeof(source.record_json->'subjects') = 'array'
-        AND jsonb_typeof(source.record_json->'subjects'->0) = 'object'
-        AND jsonb_typeof(source.record_json->'subjects'->0->'cid') = 'string'
-        AND char_length(source.record_json->'subjects'->0->>'cid') <= 512
-      THEN source.record_json->'subjects'->0->>'cid'
+        AND jsonb_typeof(source.record_json->timestamp_pattern.subjects_key) = timestamp_pattern.array_type
+        AND jsonb_typeof(source.record_json->timestamp_pattern.subjects_key->0) = timestamp_pattern.object_type
+        AND jsonb_typeof(source.record_json->timestamp_pattern.subjects_key->0->'cid') = timestamp_pattern.string_type
+        AND char_length(source.record_json->timestamp_pattern.subjects_key->0->>'cid') <= 512
+      THEN source.record_json->timestamp_pattern.subjects_key->0->>'cid'
     END AS context_cid
   FROM eligible_records AS source
   CROSS JOIN timestamp_patterns AS timestamp_pattern
   LEFT JOIN valid_endorsement_awards AS award
-    ON source.collection = 'app.certified.badge.award'
+    ON source.collection = timestamp_pattern.award_nsid
    AND award.uri = source.uri
    AND award.cid = source.cid
   LEFT JOIN project_pair_subjects AS pair
-    ON source.collection = 'org.hypercerts.collection'
+    ON source.collection = timestamp_pattern.collection_nsid
    AND pair.collection_uri = source.uri
 ),
 filtered_events AS (

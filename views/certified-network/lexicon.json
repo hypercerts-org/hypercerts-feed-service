@@ -1,11 +1,11 @@
 {
   "lexicon": 1,
-  "id": "org.hypercerts.view.certified",
-  "description": "Feed-owned parameters for the certified.network view feed.",
+  "id": "org.hypercerts.view.certifiedNetwork",
+  "description": "Feed-owned parameters for the certified-network view feed.",
   "defs": {
     "networkParams": {
       "type": "object",
-      "description": "Parameters for the certified.network view feed. The params object requires $type org.hypercerts.view.certified#networkParams at runtime.",
+      "description": "Parameters for the certified-network view feed. The params object requires $type org.hypercerts.view.certifiedNetwork#networkParams at runtime.",
       "properties": {
         "kinds": {
           "type": "array",
@@ -21,7 +21,7 @@
               "endorsement",
               "update"
             ],
-            "description": "One supported certified.network item kind."
+            "description": "One supported certified-network item kind."
           }
         },
         "trustedEvaluators": {

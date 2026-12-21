@@ -4,7 +4,17 @@ import type {
   ViewFeedConfig,
   ViewInfo,
   ViewParamInfo,
+  ViewRecordViewsConfig,
 } from './types.js'
+
+const SHARED_RECORD_VIEW_NSID = 'org.hypercerts.view.defs'
+
+const recordTypesFor = (
+  recordViews: ViewRecordViewsConfig,
+): readonly string[] => [
+  ...recordViews.shared.map((name) => `${SHARED_RECORD_VIEW_NSID}#${name}`),
+  ...recordViews.custom,
+]
 
 /** Dispatches exact view feed ids and projects describeViews from the same registrations. */
 export class ViewFeedRegistry {
@@ -56,6 +66,7 @@ export class ViewFeedRegistry {
         description: param.description,
       })),
       paramsType: feed.paramsType,
+      recordTypes: recordTypesFor(feed.recordViews),
     }))
     return { views }
   }

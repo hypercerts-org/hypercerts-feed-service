@@ -10,6 +10,7 @@ import {
 } from '../../src/views/refs.js'
 import {
   defineSqlViewFeed,
+  type ViewFeedFactoryOptions,
   type ViewSqlRuntime,
 } from '../../src/views/sql-feed.js'
 import type {
@@ -22,30 +23,31 @@ import type {
   ViewRecordViewsConfig,
 } from '../../src/views/types.js'
 
-export const MAEARTH_FOLLOWING_FEED_ID = 'maearth.following' as const
-export const MAEARTH_FOLLOWING_PARAMS_TYPE =
-  'org.hypercerts.view.maearth#followingParams' as const
+export const FOLLOWING_ACTIVITY_FEED_ID = 'following-activity' as const
+export const FOLLOWING_ACTIVITY_PARAMS_TYPE =
+  'org.hypercerts.view.followingActivity#followingParams' as const
 
-export const MAEARTH_FOLLOWING_KINDS = [
+export const FOLLOWING_ACTIVITY_KINDS = [
   'update',
   'repost',
   'project-follow',
   'account-follow',
 ] as const satisfies readonly ViewKind[]
 
-export type MaearthFollowingKind = (typeof MAEARTH_FOLLOWING_KINDS)[number]
+export type FollowingActivityKind = (typeof FOLLOWING_ACTIVITY_KINDS)[number]
 
-const MAEARTH_FOLLOWING_KIND_SET = new Set<string>(MAEARTH_FOLLOWING_KINDS)
+const FOLLOWING_ACTIVITY_KIND_SET = new Set<string>(FOLLOWING_ACTIVITY_KINDS)
 
-const isMaearthFollowingKind = (value: string): value is MaearthFollowingKind =>
-  MAEARTH_FOLLOWING_KIND_SET.has(value)
+const isFollowingActivityKind = (
+  value: string,
+): value is FollowingActivityKind => FOLLOWING_ACTIVITY_KIND_SET.has(value)
 
-const MAEARTH_FOLLOWING_QUERY = readFileSync(
+const FOLLOWING_ACTIVITY_QUERY = readFileSync(
   new URL('./query.sql', import.meta.url),
   'utf8',
 )
 
-export interface MaearthFollowingViewQueryRow extends QueryResultRow {
+export interface FollowingActivityViewQueryRow extends QueryResultRow {
   readonly uri: string | null
   readonly cid: string | null
   readonly actor_did: string | null
@@ -61,19 +63,19 @@ export interface MaearthFollowingViewQueryRow extends QueryResultRow {
 
 const metadataInvariantError = (): Error =>
   new Error(
-    'View maearth.following query metadata invariant failed: a selected row omitted URI, actor DID, kind, or sort value; verify the SQL projection before serving view feed requests.',
+    'View following-activity query metadata invariant failed: a selected row omitted URI, actor DID, kind, or sort value; verify the SQL projection before serving view feed requests.',
   )
 
 /** Maps one selected SQL row into itemView fields, omitting malformed optional data per field. */
-export const mapMaearthFollowingViewRow = (
-  row: MaearthFollowingViewQueryRow,
+export const mapFollowingActivityViewRow = (
+  row: FollowingActivityViewQueryRow,
 ): ViewFeedRow => {
   if (
     typeof row.uri !== 'string' ||
     typeof row.actor_did !== 'string' ||
     typeof row.sort_value !== 'string' ||
     typeof row.kind !== 'string' ||
-    !isMaearthFollowingKind(row.kind)
+    !isFollowingActivityKind(row.kind)
   ) {
     throw metadataInvariantError()
   }
@@ -128,32 +130,32 @@ const GROUPING: ViewGroupingConfig = {
 }
 
 const RECORD_VIEWS: ViewRecordViewsConfig = {
-  shared: ['recordViewBasic', 'updateView'],
-  custom: ['org.hypercerts.view.maearth#engagementView'],
+  shared: ['recordViewBasic', 'updateRecordView'],
+  custom: ['org.hypercerts.view.defs#engagementView'],
 }
 
 /**
- * Builds the maearth.following view feed over one read-only SQL runtime.
+ * Builds the following-activity view feed over one read-only SQL runtime.
  *
  * Fixed bind order: $1 viewer DID, $2 actor DID filter, $3 public kinds,
  * $4 cursor timestamp, $5 cursor URI, $6 limit + 1.
  */
-export const createMaearthFollowingFeed = (
-  runtime: ViewSqlRuntime<MaearthFollowingViewQueryRow>,
+export const createFollowingActivityFeed = (
+  runtime: ViewSqlRuntime<FollowingActivityViewQueryRow>,
 ): ViewFeedConfig =>
   defineSqlViewFeed(runtime, {
-    id: MAEARTH_FOLLOWING_FEED_ID,
+    id: FOLLOWING_ACTIVITY_FEED_ID,
     description:
-      'Viewer-scoped MaEarth Following feed over current Certified follows, project follows, and reposts.',
+      'Viewer-scoped Following activity feed over current Certified follows, project follows, and reposts.',
     requiresViewer: true,
-    paramsType: MAEARTH_FOLLOWING_PARAMS_TYPE,
+    paramsType: FOLLOWING_ACTIVITY_PARAMS_TYPE,
     acceptedParams: ACCEPTED_PARAMS,
-    supportedKinds: MAEARTH_FOLLOWING_KINDS,
+    supportedKinds: FOLLOWING_ACTIVITY_KINDS,
     defaultLimit: 20,
     maxLimit: 50,
     grouping: GROUPING,
     recordViews: RECORD_VIEWS,
-    sql: MAEARTH_FOLLOWING_QUERY,
+    sql: FOLLOWING_ACTIVITY_QUERY,
     bind: ({ request, cursor, fetchLimit }) => [
       request.viewerDid,
       request.params.actorDid ?? null,
@@ -162,5 +164,11 @@ export const createMaearthFollowingFeed = (
       cursor?.uri ?? null,
       fetchLimit,
     ],
-    mapRow: mapMaearthFollowingViewRow,
+    mapRow: mapFollowingActivityViewRow,
   })
+
+/** Uniform factory entry point used by the generated production view feed registry. */
+export const createViewFeed = (
+  runtime: ViewSqlRuntime<FollowingActivityViewQueryRow>,
+  _options: ViewFeedFactoryOptions,
+): ViewFeedConfig => createFollowingActivityFeed(runtime)

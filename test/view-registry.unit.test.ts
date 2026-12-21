@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { describe, expect, it } from 'vitest'
 
 import { FeedError, FeedErrorCode } from '../src/feed/errors.js'
@@ -8,6 +10,21 @@ import {
   type ViewFeedDatabase,
 } from '../src/views/registered.js'
 import type { ViewFeedConfig } from '../src/views/types.js'
+
+type JsonObject = Record<string, unknown>
+
+const isJsonObject = (value: unknown): value is JsonObject =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const readLexicon = (relativePath: string): JsonObject => {
+  const source = readFileSync(
+    new URL(`../${relativePath}`, import.meta.url),
+    'utf8',
+  )
+  const value: unknown = JSON.parse(source)
+  if (!isJsonObject(value)) throw new Error('Expected a Lexicon document')
+  return value
+}
 
 const expectationFeed = (id: string): ViewFeedConfig => ({
   id,
@@ -45,17 +62,18 @@ describe('ViewFeedRegistry', () => {
     })
 
     expect(registry.feeds.map((feed) => feed.id)).toEqual([
-      'certified.network',
-      'maearth.following',
+      'certified-network',
+      'following-activity',
     ])
-    expect(registry.has('certified.network')).toBe(true)
+    expect(registry.has('certified-network')).toBe(true)
+    expect(registry.has('following-activity')).toBe(true)
     expect(registry.has('hypercerts')).toBe(false)
 
     const output = registry.describeViews()
     expect(output).toEqual({
       views: [
         {
-          id: 'certified.network',
+          id: 'certified-network',
           description:
             'Viewer-scoped Hypercerts network activity feed built from current Certified follows, selected projects, and trusted evaluation scope.',
           requiresViewer: true,
@@ -85,12 +103,18 @@ describe('ViewFeedRegistry', () => {
                 'Organization quality policy with allowed labels and includeUnrated applied before pagination. Applies only to known organizations.',
             },
           ],
-          paramsType: 'org.hypercerts.view.certified#networkParams',
+          paramsType: 'org.hypercerts.view.certifiedNetwork#networkParams',
+          recordTypes: [
+            'org.hypercerts.view.defs#recordViewBasic',
+            'org.hypercerts.view.defs#activityRecordView',
+            'org.hypercerts.view.defs#collectionRecordView',
+            'org.hypercerts.view.defs#updateRecordView',
+          ],
         },
         {
-          id: 'maearth.following',
+          id: 'following-activity',
           description:
-            'Viewer-scoped MaEarth Following feed over current Certified follows, project follows, and reposts.',
+            'Viewer-scoped Following activity feed over current Certified follows, project follows, and reposts.',
           requiresViewer: true,
           kinds: ['update', 'repost', 'project-follow', 'account-follow'],
           params: [
@@ -105,7 +129,12 @@ describe('ViewFeedRegistry', () => {
                 'Narrow to activity by one account DID within the viewer Following scope. Must be a syntactically valid DID.',
             },
           ],
-          paramsType: 'org.hypercerts.view.maearth#followingParams',
+          paramsType: 'org.hypercerts.view.followingActivity#followingParams',
+          recordTypes: [
+            'org.hypercerts.view.defs#recordViewBasic',
+            'org.hypercerts.view.defs#updateRecordView',
+            'org.hypercerts.view.defs#engagementView',
+          ],
         },
       ],
     })
@@ -113,11 +142,70 @@ describe('ViewFeedRegistry', () => {
     expect(queryCalls).toBe(0)
   })
 
-  it.each(['hypercerts', 'maearth', 'future.unknown'])(
-    'throws UnsupportedFeed for retired or unknown id %s',
+  it('emits recordTypes that resolve to defs in shared or feed lexicons', () => {
+    const registry = createRegisteredViewRegistry(
+      {
+        query: () => Promise.reject(new Error('describeViews must not query')),
+      },
+      { trustedQualityLabelerDids: [] },
+    )
+    const lexicons = new Map<string, JsonObject>([
+      [
+        'org.hypercerts.view.defs',
+        readLexicon('lexicons/org/hypercerts/view/defs.json'),
+      ],
+      [
+        'org.hypercerts.view.certifiedNetwork',
+        readLexicon('views/certified-network/lexicon.json'),
+      ],
+      [
+        'org.hypercerts.view.followingActivity',
+        readLexicon('views/following-activity/lexicon.json'),
+      ],
+    ])
+
+    for (const view of registry.describeViews().views) {
+      expect(view.recordTypes).toContain(
+        'org.hypercerts.view.defs#recordViewBasic',
+      )
+      expect(view.recordTypes.length).toBeGreaterThan(1)
+      for (const recordType of view.recordTypes) {
+        const separatorIndex = recordType.indexOf('#')
+        if (separatorIndex <= 0 || separatorIndex === recordType.length - 1) {
+          throw new Error(
+            `Expected recordType ${JSON.stringify(recordType)} to use <nsid>#<def>`,
+          )
+        }
+        const nsid = recordType.slice(0, separatorIndex)
+        const def = recordType.slice(separatorIndex + 1)
+        const document = lexicons.get(nsid)
+        if (document === undefined) {
+          throw new Error(
+            `recordType ${JSON.stringify(recordType)} references unknown lexicon ${JSON.stringify(nsid)}`,
+          )
+        }
+        const defs = document.defs
+        if (!isJsonObject(defs)) {
+          throw new Error(
+            `Lexicon ${JSON.stringify(nsid)} must declare a defs object`,
+          )
+        }
+        expect(defs).toHaveProperty(def)
+      }
+    }
+  })
+
+  it.each([
+    'hypercerts',
+    'maearth',
+    'certified.network',
+    'maearth.following',
+    'future.unknown',
+  ])(
+    'throws UnsupportedFeed for retired, interim, or unknown id %s',
     (feedId) => {
       const registry = new ViewFeedRegistry([
-        expectationFeed('certified.network'),
+        expectationFeed('certified-network'),
       ])
       const error = caughtError(() => {
         registry.get(feedId)
@@ -130,7 +218,7 @@ describe('ViewFeedRegistry', () => {
       })
       if (!(error instanceof FeedError)) throw new Error('Expected FeedError')
       expect(error.message).toContain(JSON.stringify(feedId))
-      expect(error.message).toContain('certified.network')
+      expect(error.message).toContain('certified-network')
       expect(error.message).toContain('and retry')
     },
   )
@@ -139,23 +227,23 @@ describe('ViewFeedRegistry', () => {
     expect(
       () =>
         new ViewFeedRegistry([
-          expectationFeed('certified.network'),
-          expectationFeed('certified.network'),
+          expectationFeed('certified-network'),
+          expectationFeed('certified-network'),
         ]),
     ).toThrow(
-      'View feed registry contains duplicate feedId "certified.network"; register each view feed identifier exactly once.',
+      'View feed registry contains duplicate feedId "certified-network"; register each view feed identifier exactly once.',
     )
   })
 
   it('preserves caller registration order in describeViews', () => {
     const registry = new ViewFeedRegistry([
-      expectationFeed('maearth.following'),
-      expectationFeed('certified.network'),
+      expectationFeed('following-activity'),
+      expectationFeed('certified-network'),
     ])
 
     expect(registry.describeViews().views.map((view) => view.id)).toEqual([
-      'maearth.following',
-      'certified.network',
+      'following-activity',
+      'certified-network',
     ])
   })
 })

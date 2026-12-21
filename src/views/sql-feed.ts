@@ -15,6 +15,11 @@ import type {
   ViewFeedRow,
 } from './types.js'
 
+/** Options shared by every production view feed factory used by the generated registry. */
+export interface ViewFeedFactoryOptions {
+  readonly trustedQualityLabelerDids: readonly string[]
+}
+
 /** Minimal query executor used by one view feed's typed row selection. */
 export interface ViewSqlQueryExecutor<Row extends QueryResultRow> {
   query(

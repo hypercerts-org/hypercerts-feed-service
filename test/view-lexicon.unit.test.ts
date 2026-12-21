@@ -233,7 +233,7 @@ const recordViews = [
 ]
 
 const viewInfoFixture = {
-  id: 'certified.network',
+  id: 'certified-network',
   description: 'Certified network activity.',
   requiresViewer: true,
   kinds: ['cert', 'collection'],
@@ -244,7 +244,7 @@ const viewInfoFixture = {
       description: 'Evaluators whose endorsements extend the scope.',
     },
   ],
-  paramsType: 'org.hypercerts.view.certified#networkParams',
+  paramsType: 'org.hypercerts.view.certifiedNetwork#networkParams',
   recordTypes: [
     recordViewBasicType,
     activityRecordViewType,
@@ -917,10 +917,10 @@ describe('shared view Lexicon contract', () => {
 
   it('parses representative valid requests and rejects invalid shared fields', () => {
     const feedRequest = {
-      feedId: 'certified.network',
+      feedId: 'certified-network',
       viewerDid,
       params: {
-        $type: 'org.hypercerts.view.certified#networkParams',
+        $type: 'org.hypercerts.view.certifiedNetwork#networkParams',
         kinds: ['cert'],
       },
       limit: 20,
@@ -1066,7 +1066,7 @@ describe('shared view Lexicon contract', () => {
         views: [
           viewInfoFixture,
           {
-            id: 'maearth.following',
+            id: 'following-activity',
             requiresViewer: false,
             kinds: [],
             params: [],
@@ -1078,7 +1078,7 @@ describe('shared view Lexicon contract', () => {
 
     expect(() =>
       describeOutput.schema.$parse({
-        views: [{ id: 'certified.network', kinds: [], params: [] }],
+        views: [{ id: 'certified-network', kinds: [], params: [] }],
       }),
     ).toThrow()
     expect(() =>
@@ -1096,7 +1096,7 @@ describe('shared view Lexicon contract', () => {
         views: [
           {
             ...viewInfoFixture,
-            paramsType: 'org.hypercerts.view.maearth#followingParams',
+            paramsType: 'org.hypercerts.view.followingActivity#followingParams',
           },
         ],
       }),

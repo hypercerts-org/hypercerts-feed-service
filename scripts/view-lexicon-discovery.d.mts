@@ -25,4 +25,6 @@ export function discoverViewLexicons(
   repositoryRoot: string,
 ): Promise<DiscoveredViewLexicons>
 
+export function feedLexiconId(feedName: string): string
+
 export function lexiconStagingPath(id: string): string

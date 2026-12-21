@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   discoverViewLexicons,
+  feedLexiconId,
   lexiconStagingPath,
 } from '../scripts/view-lexicon-discovery.mjs'
 
@@ -44,8 +45,16 @@ const withFixture = async (
       id: 'org.hypercerts.view.defs',
       defs: {},
     })
-    await writeFeed(root, 'certified-network', 'org.hypercerts.view.certified')
-    await writeFeed(root, 'maearth-following', 'org.hypercerts.view.maearth')
+    await writeFeed(
+      root,
+      'certified-network',
+      'org.hypercerts.view.certifiedNetwork',
+    )
+    await writeFeed(
+      root,
+      'following-activity',
+      'org.hypercerts.view.followingActivity',
+    )
     await action(root)
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -53,6 +62,15 @@ const withFixture = async (
 }
 
 describe('view Lexicon discovery', () => {
+  it('derives camelCase Lexicon ids from kebab-case feed folders', () => {
+    expect(feedLexiconId('certified-network')).toBe(
+      'org.hypercerts.view.certifiedNetwork',
+    )
+    expect(feedLexiconId('following-activity')).toBe(
+      'org.hypercerts.view.followingActivity',
+    )
+  })
+
   it('discovers shared and per-feed Lexicons in feed-folder order', async () => {
     await withFixture(async (root) => {
       const discovered = await discoverViewLexicons(root)
@@ -63,13 +81,13 @@ describe('view Lexicon discovery', () => {
       expect(discovered.feedLexicons).toEqual([
         expect.objectContaining({
           feedName: 'certified-network',
-          id: 'org.hypercerts.view.certified',
+          id: 'org.hypercerts.view.certifiedNetwork',
           path: 'views/certified-network/lexicon.json',
         }),
         expect.objectContaining({
-          feedName: 'maearth-following',
-          id: 'org.hypercerts.view.maearth',
-          path: 'views/maearth-following/lexicon.json',
+          feedName: 'following-activity',
+          id: 'org.hypercerts.view.followingActivity',
+          path: 'views/following-activity/lexicon.json',
         }),
       ])
       expect(discovered.feedFolders).toEqual([
@@ -80,30 +98,30 @@ describe('view Lexicon discovery', () => {
           lexiconPath: 'views/certified-network/lexicon.json',
         },
         {
-          feedName: 'maearth-following',
-          configPath: 'views/maearth-following/config.ts',
-          queryPath: 'views/maearth-following/query.sql',
-          lexiconPath: 'views/maearth-following/lexicon.json',
+          feedName: 'following-activity',
+          configPath: 'views/following-activity/config.ts',
+          queryPath: 'views/following-activity/query.sql',
+          lexiconPath: 'views/following-activity/lexicon.json',
         },
       ])
-      expect(lexiconStagingPath('org.hypercerts.view.certified')).toBe(
-        'org/hypercerts/view/certified.json',
+      expect(lexiconStagingPath('org.hypercerts.view.certifiedNetwork')).toBe(
+        'org/hypercerts/view/certifiedNetwork.json',
       )
     })
   })
 
   it('discovers arbitrary additional feed folders without build-script edits', async () => {
     await withFixture(async (root) => {
-      await writeFeed(root, 'third-feed', 'org.hypercerts.view.third')
+      await writeFeed(root, 'third-feed', 'org.hypercerts.view.thirdFeed')
 
       const discovered = await discoverViewLexicons(root)
       expect(discovered.feedFolders.map((folder) => folder.feedName)).toEqual([
         'certified-network',
-        'maearth-following',
+        'following-activity',
         'third-feed',
       ])
       expect(discovered.feedLexicons.map((entry) => entry.id)).toContain(
-        'org.hypercerts.view.third',
+        'org.hypercerts.view.thirdFeed',
       )
     })
   })
@@ -126,29 +144,34 @@ describe('view Lexicon discovery', () => {
     const devScript = packageJson.scripts.dev
     expect(devScript).toContain('--include "views/*/query.sql"')
     expect(devScript).not.toContain('certified-network')
-    expect(devScript).not.toContain('maearth-following')
+    expect(devScript).not.toContain('following-activity')
   })
 
-  it('rejects duplicate Lexicon ids across shared and per-feed files', async () => {
+  it('rejects duplicate Lexicon ids across feed folders', async () => {
     await withFixture(async (root) => {
       await writeFeed(
         root,
-        'duplicate-certified',
-        'org.hypercerts.view.certified',
+        'duplicate-feed-1',
+        'org.hypercerts.view.duplicateFeed1',
+      )
+      await writeFeed(
+        root,
+        'duplicate-feed1',
+        'org.hypercerts.view.duplicateFeed1',
       )
 
       await expect(discoverViewLexicons(root)).rejects.toThrow(
-        /Duplicate Lexicon id "org\.hypercerts\.view\.certified" in views\/certified-network\/lexicon\.json and views\/duplicate-certified\/lexicon\.json/,
+        /Duplicate Lexicon id "org\.hypercerts\.view\.duplicateFeed1" in views\/duplicate-feed-1\/lexicon\.json and views\/duplicate-feed1\/lexicon\.json/,
       )
     })
   })
 
   it('rejects a per-feed Lexicon that collides with a shared Lexicon id', async () => {
     await withFixture(async (root) => {
-      await writeFeed(root, 'duplicate-shared', 'org.hypercerts.view.defs')
+      await writeFeed(root, 'defs', 'org.hypercerts.view.defs')
 
       await expect(discoverViewLexicons(root)).rejects.toThrow(
-        /Duplicate Lexicon id "org\.hypercerts\.view\.defs"/,
+        /Duplicate Lexicon id "org\.hypercerts\.view\.defs" in lexicons\/org\/hypercerts\/view\/defs\.json and views\/defs\/lexicon\.json/,
       )
     })
   })
@@ -160,7 +183,7 @@ describe('view Lexicon discovery', () => {
       await writeFile(join(feedDirectory, 'config.ts'), 'export {}\n')
       await writeJson(join(feedDirectory, 'lexicon.json'), {
         lexicon: 1,
-        id: 'org.hypercerts.view.incomplete',
+        id: 'org.hypercerts.view.incompleteFeed',
         defs: {},
       })
 
@@ -170,12 +193,32 @@ describe('view Lexicon discovery', () => {
     })
   })
 
-  it('rejects a per-feed Lexicon outside the org.hypercerts.view namespace', async () => {
+  it('rejects non-kebab-case feed folder names', async () => {
+    await withFixture(async (root) => {
+      await writeFeed(root, 'Bad_Folder', 'org.hypercerts.view.badFolder')
+
+      await expect(discoverViewLexicons(root)).rejects.toThrow(
+        /views\/Bad_Folder is not kebab-case/,
+      )
+    })
+  })
+
+  it('rejects a per-feed Lexicon id that does not match the folder-derived id', async () => {
     await withFixture(async (root) => {
       await writeFeed(root, 'wrong-namespace', 'app.maearth.view.following')
 
       await expect(discoverViewLexicons(root)).rejects.toThrow(
-        /must use a valid id under org\.hypercerts\.view\./,
+        /views\/wrong-namespace declares Lexicon id "app\.maearth\.view\.following", but its folder name requires "org\.hypercerts\.view\.wrongNamespace"/,
+      )
+    })
+  })
+
+  it('rejects interim feed folder and Lexicon id pairings', async () => {
+    await withFixture(async (root) => {
+      await writeFeed(root, 'maearth-following', 'org.hypercerts.view.maearth')
+
+      await expect(discoverViewLexicons(root)).rejects.toThrow(
+        /views\/maearth-following declares Lexicon id "org\.hypercerts\.view\.maearth", but its folder name requires "org\.hypercerts\.view\.maearthFollowing"/,
       )
     })
   })
