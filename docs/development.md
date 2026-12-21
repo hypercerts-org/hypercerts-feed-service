@@ -43,6 +43,17 @@ TEST_DATABASE_URL='postgresql://postgres:postgres@localhost:5432/happyview_feed_
 
 This command needs `psql`. It checks the HappyView columns used by the service, then runs the behavior suite, which inserts synthetic feed records and label rows. It does not apply HappyView migrations or prove that real records or labels have been ingested. Do not point it at a shared, staging, or production database. The suite has no supported label-import path; HappyView's label stream uses standard web PKI roots, so a self-signed local mock labeler cannot populate labels through the real subscription.
 
+## Views sandbox smoke test
+
+After `npm run build`, run the HTTP smoke script against a disposable PostgreSQL 16+ database:
+
+```bash
+SMOKE_DATABASE_URL='postgresql://postgres:postgres@localhost:5432/happyview_feed_test' \
+  npm run smoke:views
+```
+
+The script assumes `dist/src/server.js` is built, creates the minimal HappyView tables if absent, seeds synthetic records, boots the built service on a local port, exercises `describeViews`, `getFeedSkeleton`, `getFeed`, both registered view feeds, typed record views, cursors, and error statuses, and cleans up the server process. Never point it at a shared, staging, or production database.
+
 ## Releases
 
 See [RELEASING.md](RELEASING.md) for when to add a Changeset and how releases are cut.
