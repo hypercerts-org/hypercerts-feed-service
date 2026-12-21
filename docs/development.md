@@ -21,7 +21,7 @@ npx --no-install lex install --ci --lexicons ./lexicons --manifest ./lexicons.js
 
 Run `lex install --update` only when you mean to update those pinned dependencies.
 
-The main feed statement is `src/feed/feed-query.sql`. `src/feed/query.ts` registers its Hypercerts feed definition, while `src/feed/registry.ts` and `src/feed/sql-feed.ts` own dispatch and shared SQL-feed execution policy. During development, the watcher watches the SQL along with the TypeScript source. The build copies it next to `dist/feed/query.js` before checking that the production adapters load.
+The legacy feed statements are `src/feed/feed-query.sql` and `src/feed/maearth-query.sql`. `src/feed/query.ts` registers its Hypercerts feed definition, while `src/feed/registry.ts` and `src/feed/sql-feed.ts` own dispatch and shared SQL-feed execution policy. New view feed implementations own `views/<feed>/{config.ts,query.sql,lexicon.json}` and share the registry and SQL loader under `src/views/`. During development, the watcher watches the SQL files along with the TypeScript source. The build copies the legacy SQL next to `dist/src/feed/query.js` and each view feed SQL next to its compiled `dist/views/<feed>/config.js` before checking that the production adapters load.
 
 ## PostgreSQL integration tests
 

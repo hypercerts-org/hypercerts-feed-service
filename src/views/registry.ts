@@ -1,0 +1,62 @@
+import { FeedError, FeedErrorCode } from '../feed/errors.js'
+import type {
+  ViewDescribeOutput,
+  ViewFeedConfig,
+  ViewInfo,
+  ViewParamInfo,
+} from './types.js'
+
+/** Dispatches exact view feed ids and projects describeViews from the same registrations. */
+export class ViewFeedRegistry {
+  readonly #feeds = new Map<string, ViewFeedConfig>()
+
+  constructor(feeds: readonly ViewFeedConfig[]) {
+    for (const feed of feeds) {
+      if (this.#feeds.has(feed.id)) {
+        throw new Error(
+          `View feed registry contains duplicate feedId ${JSON.stringify(feed.id)}; register each view feed identifier exactly once.`,
+        )
+      }
+      this.#feeds.set(feed.id, feed)
+    }
+  }
+
+  /** Registered feeds in registration order. */
+  get feeds(): readonly ViewFeedConfig[] {
+    return [...this.#feeds.values()]
+  }
+
+  /** Whether an exact feed id is registered. */
+  has(feedId: string): boolean {
+    return this.#feeds.has(feedId)
+  }
+
+  /** Returns the exact registered feed or throws UnsupportedFeed for unknown and retired ids. */
+  get(feedId: string): ViewFeedConfig {
+    const feed = this.#feeds.get(feedId)
+    if (feed === undefined) {
+      const supported = [...this.#feeds.keys()].join(', ')
+      throw new FeedError(
+        FeedErrorCode.UnsupportedFeed,
+        `feedId ${JSON.stringify(feedId)} is not registered by this service; use a supported view feed identifier (${supported}) and retry.`,
+      )
+    }
+    return feed
+  }
+
+  /** Public metadata for every registered feed in registration order. */
+  describeViews(): ViewDescribeOutput {
+    const views: ViewInfo[] = [...this.#feeds.values()].map((feed) => ({
+      id: feed.id,
+      description: feed.description,
+      requiresViewer: feed.requiresViewer,
+      kinds: [...feed.supportedKinds],
+      params: feed.acceptedParams.map((param): ViewParamInfo => ({
+        name: param.name,
+        description: param.description,
+      })),
+      paramsType: feed.paramsType,
+    }))
+    return { views }
+  }
+}

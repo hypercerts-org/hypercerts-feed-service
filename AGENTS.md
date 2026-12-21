@@ -142,7 +142,7 @@ Changesets creates or updates the `changeset-release/main` Release pull request 
 - `src/lexicons/` is generated and ignored. Never hand-edit or commit it.
 - `src/feed/feed-query.sql` is the canonical feed statement.
 - `dist/` and `coverage/` are generated and ignored.
-- `npm run build` must copy the feed SQL beside `dist/feed/query.js` and smoke-load every production adapter without starting the server.
+- `npm run build` must copy the legacy feed SQL beside `dist/src/feed/query.js` and each `views/<feed>/query.sql` beside its compiled `dist/views/<feed>/config.js`, then smoke-load every production adapter without starting the server.
 
 The current `@atproto/lex` generator emits explicit `l.typedObject<T>` and `l.record<Key, T>` calls whose optional fields are incompatible with this repository's `exactOptionalPropertyTypes: true`. `npm run codegen` therefore runs `scripts/fix-generated-feed-defs.mjs`, which removes only those explicit schema generics from ignored generated definitions. It does not change Lexicon JSON or runtime validators. Keep the workaround narrow. Remove the script and package-script hook only after an upstream generator version supports exact optional properties and `npm run check`, parser contract tests, and `npm run build` pass without it.
 

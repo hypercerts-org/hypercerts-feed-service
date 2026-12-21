@@ -1,0 +1,64 @@
+{
+  "lexicon": 1,
+  "id": "org.hypercerts.view.certified",
+  "description": "Feed-owned parameters for the certified.network view feed.",
+  "defs": {
+    "networkParams": {
+      "type": "object",
+      "description": "Parameters for the certified.network view feed. The params object requires $type org.hypercerts.view.certified#networkParams at runtime.",
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "description": "Item kinds to include. Omitted or empty selects every supported kind. The service deduplicates values and caps them at 16 kinds after deduplication; this array has no Lexicon maxLength so the cap lives in service code.",
+          "items": {
+            "type": "string",
+            "knownValues": [
+              "cert",
+              "collection",
+              "project-with-cert",
+              "evaluation",
+              "measurement",
+              "endorsement",
+              "update"
+            ],
+            "description": "One supported certified.network item kind."
+          }
+        },
+        "trustedEvaluators": {
+          "type": "array",
+          "description": "Evaluator DIDs whose active endorsement subjects extend the author scope. The service deduplicates DIDs and caps them at 64 evaluators after deduplication; this array has no Lexicon maxLength so the cap lives in service code.",
+          "items": {
+            "type": "string",
+            "format": "did",
+            "description": "One trusted evaluator account DID."
+          }
+        },
+        "organizationQuality": {
+          "type": "ref",
+          "ref": "#organizationQualityPolicy",
+          "description": "Optional quality policy applied to known organizations before pagination."
+        }
+      }
+    },
+    "organizationQualityPolicy": {
+      "type": "object",
+      "required": ["allowed", "includeUnrated"],
+      "description": "Controls which known organizations qualify before item pagination.",
+      "properties": {
+        "allowed": {
+          "type": "array",
+          "description": "Organization quality labels allowed into the feed. Values are deduplicated by the service before checking membership in the known values.",
+          "items": {
+            "type": "string",
+            "knownValues": ["high-quality", "standard", "draft", "likely-test"],
+            "description": "One organization quality label."
+          }
+        },
+        "includeUnrated": {
+          "type": "boolean",
+          "description": "Whether known organizations without an active trusted quality label qualify."
+        }
+      }
+    }
+  }
+}
