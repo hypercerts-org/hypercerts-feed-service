@@ -76,9 +76,12 @@
               "items": {
                 "type": "union",
                 "closed": false,
-                "refs": ["org.hypercerts.view.defs#itemView"]
+                "refs": [
+                  "org.hypercerts.view.defs#itemView",
+                  "org.hypercerts.view.defs#groupView"
+                ]
               },
-              "description": "Ordered feed rows without display views. Each row is an item today; clients must tolerate unknown future $type values."
+              "description": "Ordered feed rows without display views. Each row is an item or a group; clients must tolerate unknown future $type values."
             },
             "cursor": {
               "type": "string",

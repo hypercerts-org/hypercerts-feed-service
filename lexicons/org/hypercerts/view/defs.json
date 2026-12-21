@@ -326,6 +326,80 @@
           "description": "The item record's own createdAt, returned exactly as the record wrote it (not reformatted or converted to UTC). Omitted when the record has no createdAt or its value is unusable; there is no substitute. It is not the sort time (see sortAt)."
         }
       }
+    },
+    "groupMember": {
+      "type": "object",
+      "required": ["ref"],
+      "description": "One distinct account or record referenced by a group row's actors or subjects list. It carries only the compact reference; its display view is hydrated once per page from the response's actors and records lists.",
+      "properties": {
+        "ref": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#accountRef", "#recordRef"],
+          "description": "The referenced account or record."
+        }
+      }
+    },
+    "groupView": {
+      "type": "object",
+      "required": ["kind", "count", "actors", "sortAt"],
+      "description": "Several items of the same kind collapsed into one flat row, such as \"A, B, C and 19 others followed Paran Women Project\". The feed's config chooses which kinds it groups and by what key: a UTC time bucket plus an anchor ref. Groups are flat and one level deep: no nested groups and no overlapping membership, every item appears in exactly one row per page, a page never splits a group, and a group counts as one entry toward limit. Accounts and records referenced by the row appear in the response's actors and records lists. The object and its unions are open: clients must ignore fields and tolerate $type values they do not know.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "maxLength": 64,
+          "knownValues": [
+            "cert",
+            "collection",
+            "project-with-cert",
+            "evaluation",
+            "measurement",
+            "endorsement",
+            "update",
+            "repost",
+            "project-follow",
+            "account-follow"
+          ],
+          "description": "What the grouped items are, as this service classifies them. Kebab-case. The same values as itemView.kind; each feed accepts its own subset, and clients must tolerate values they do not know."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The exact number of items the group collapses, even when actors or subjects is capped."
+        },
+        "anchor": {
+          "type": "string",
+          "maxLength": 16,
+          "knownValues": ["actor", "subject"],
+          "description": "Which side is the shared anchor the group is built around. \"actor\" means actors holds exactly one shared ref and subjects varies; \"subject\" means subjects holds exactly one shared ref and actors varies. When both arrays hold a single ref, anchor names the primary shared anchor. Absent means an unanchored future digest; the service emits anchor for every anchored group."
+        },
+        "actors": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#groupMember"
+          },
+          "description": "The distinct actor refs of the grouped items, newest first. The service caps this list at 10 refs, so it may list fewer refs than count; it has no Lexicon maxLength so the cap can be raised without a wire change."
+        },
+        "subjects": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#groupMember"
+          },
+          "description": "The distinct subject refs of the grouped items, newest first. The service caps this list at 10 refs, so it may list fewer refs than count; it has no Lexicon maxLength so the cap can be raised without a wire change. Absent when the grouped items have no subject."
+        },
+        "from": {
+          "type": "string",
+          "format": "datetime",
+          "description": "sortAt of the oldest grouped item."
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "The time the group is ordered by, in UTC, and its position in the feed: the newest grouped member's sortAt. Groups are ordered by sortAt descending."
+        }
+      }
     }
   }
 }
