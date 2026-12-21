@@ -12,6 +12,7 @@ import type {
   ViewFeedMetadata,
   ViewFeedPage,
   ViewFeedPageRequest,
+  ViewFeedParamsParser,
   ViewFeedRow,
 } from './types.js'
 
@@ -36,6 +37,7 @@ export interface ViewSqlRuntime<Row extends QueryResultRow> {
 export interface ViewSqlFeedDefinition<
   Row extends QueryResultRow,
 > extends ViewFeedMetadata {
+  readonly parseParams: ViewFeedParamsParser
   readonly sql: string
   readonly bind: (input: {
     readonly request: ViewFeedPageRequest
@@ -71,6 +73,7 @@ export const defineSqlViewFeed = <Row extends QueryResultRow>(
     ? {}
     : { grouping: definition.grouping }),
   recordViews: definition.recordViews,
+  parseParams: definition.parseParams,
   async loadPage(request): Promise<ViewFeedPage> {
     const cursor = decodeCursor(definition.id, request.cursor, viewRowCursor)
     const fetchLimit = request.limit + 1

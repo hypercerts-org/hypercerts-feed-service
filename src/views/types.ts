@@ -67,20 +67,32 @@ export interface ViewParamInfo {
   readonly description: string
 }
 
-/** Feed parameters after request validation and normalization. */
+/** Feed parameters after request validation and normalization; custom feed fields are preserved. */
 export interface NormalizedViewParams {
   readonly kinds: readonly ViewKind[]
   readonly actorDid?: string
   readonly trustedEvaluators: readonly string[]
   readonly organizationQuality?: OrganizationQualityPolicy
+  readonly [field: string]: unknown
 }
+
+/** Feed-owned parser and normalizer for one feed's accepted params object. */
+export type ViewFeedParamsParser = (
+  rawParams: Readonly<Record<string, unknown>>,
+) => NormalizedViewParams
 
 /** Validated request passed to a feed's page loader. */
 export interface ViewFeedPageRequest {
-  readonly viewerDid: string
+  readonly viewerDid?: string
   readonly params: NormalizedViewParams
   readonly limit: number
   readonly cursor?: string
+}
+
+/** Validated request paired with the selected feed registration. */
+export interface ResolvedViewFeedRequest {
+  readonly feed: ViewFeedConfig
+  readonly request: ViewFeedPageRequest
 }
 
 /** One selected record projected into the fields needed for itemView. */
@@ -115,9 +127,15 @@ export interface ViewFeedMetadata {
   readonly recordViews: ViewRecordViewsConfig
 }
 
-/** One registered view feed consumed by registries, validation, and procedures. */
-export interface ViewFeedConfig extends ViewFeedMetadata {
+/** View feed metadata and loader accepted by registry construction before parser validation. */
+export interface ViewFeedRegistration extends ViewFeedMetadata {
+  readonly parseParams?: ViewFeedParamsParser
   loadPage(request: ViewFeedPageRequest): Promise<ViewFeedPage>
+}
+
+/** One validated registered view feed consumed by registries, validation, and procedures. */
+export interface ViewFeedConfig extends ViewFeedRegistration {
+  readonly parseParams: ViewFeedParamsParser
 }
 
 /** Public description of one registered feed. */
