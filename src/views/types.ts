@@ -42,10 +42,19 @@ export interface ViewGroupingRule {
   readonly anchor: ViewGroupAnchor
 }
 
+/** Supported UTC time bucket windows for grouped rows. */
+export type ViewGroupingWindow = 'hour'
+
 /** Per-feed grouping declaration; bucket windows stay service configuration. */
 export interface ViewGroupingConfig {
-  readonly window: 'hour'
+  readonly window: ViewGroupingWindow
   readonly rules: readonly ViewGroupingRule[]
+  /** Maximum items in one group before a new group starts; defaults to 200. */
+  readonly maxGroupSize?: number
+  /** Maximum distinct refs retained per group arrays; defaults to 10. */
+  readonly maxRefs?: number
+  /** Maximum raw rows scanned for one page; defaults to 2000. */
+  readonly maxScanRows?: number
 }
 
 /** Shared record view variants a feed may hydrate. */
@@ -104,9 +113,42 @@ export interface ViewFeedRow {
   readonly context?: ViewPartyRef
 }
 
+/** One underlying selected row position used by the feed-scoped cursor. */
+export interface ViewCursorPosition {
+  readonly sortAt: string
+  readonly uri: string
+}
+
+/** One ungrouped item entry in a selected page. */
+export interface ViewFeedItemEntry {
+  readonly type: 'item'
+  readonly row: ViewFeedRow
+}
+
+/** One complete grouped row in a selected page; refs are already distinct newest first and capped. */
+export interface ViewFeedGroupEntry {
+  readonly type: 'group'
+  readonly kind: ViewKind
+  readonly anchor: ViewGroupAnchor
+  readonly count: number
+  readonly actors: readonly ViewPartyRef[]
+  readonly subjects?: readonly ViewPartyRef[]
+  readonly sortAt: string
+  readonly from: string
+}
+
+/** One final feed entry before public view projection. */
+export type ViewFeedEntry = ViewFeedItemEntry | ViewFeedGroupEntry
+
+/** Pure grouping result: complete rows plus the position for the next cursor. */
+export interface ViewFeedCursorPositionResult {
+  readonly entries: readonly ViewFeedEntry[]
+  readonly nextPosition?: ViewCursorPosition
+}
+
 /** One selected page and its feed-scoped cursor. */
 export interface ViewFeedPage {
-  readonly rows: readonly ViewFeedRow[]
+  readonly rows: readonly ViewFeedEntry[]
   readonly cursor?: string
 }
 

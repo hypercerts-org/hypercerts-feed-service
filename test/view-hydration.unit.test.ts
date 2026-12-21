@@ -20,11 +20,14 @@ import {
   buildRecordView,
   buildRecordViewBasic,
 } from '../src/views/record-views.js'
+import { groupViewFeedRows } from '../src/views/grouping.js'
 import type {
   NormalizedViewParams,
   ResolvedViewFeedRequest,
   ViewFeedConfig,
+  ViewFeedEntry,
   ViewFeedRow,
+  ViewGroupingConfig,
   ViewRecordViewsConfig,
 } from '../src/views/types.js'
 import { ViewHydratedFeedService } from '../src/views/service.js'
@@ -128,8 +131,11 @@ const recordContext = (
   contextCid = cid,
 ): ViewRecordContext => ({ uri, cid: contextCid, collection, record })
 
+const toFeedEntry = (row: ViewFeedRow | ViewFeedEntry): ViewFeedEntry =>
+  'type' in row ? row : { type: 'item', row }
+
 const resolvedFor = (
-  rows: readonly ViewFeedRow[],
+  rows: readonly (ViewFeedRow | ViewFeedEntry)[],
   recordViews: ViewRecordViewsConfig,
   cursor?: string,
 ): {
@@ -138,7 +144,7 @@ const resolvedFor = (
 } => {
   const loadPage = vi.fn<ViewFeedConfig['loadPage']>(() =>
     Promise.resolve({
-      rows,
+      rows: rows.map(toFeedEntry),
       ...(cursor === undefined ? {} : { cursor }),
     }),
   )
@@ -855,6 +861,136 @@ describe('ViewHydratedFeedService', () => {
       },
     ])
     expect(JSON.stringify(output)).not.toContain('raw-record-value')
+    expectValidFeedOutput(output)
+  })
+
+  it('hydrates only refs emitted by a capped actor-anchored group', async () => {
+    const grouping: ViewGroupingConfig = {
+      window: 'hour',
+      rules: [{ kind: 'endorsement', anchor: 'actor' }],
+    }
+    const subjectDids = Array.from(
+      { length: 15 },
+      (_, index) => `did:plc:subject${String(index + 1).padStart(2, '0')}`,
+    )
+    const rows: ViewFeedRow[] = subjectDids.map((did, index) => ({
+      uri: `at://${actorDid}/app.certified.badge.award/${String(index)}`,
+      cid,
+      actorDid,
+      kind: 'endorsement',
+      sortAt: `2026-07-21T10:${String(59 - index).padStart(2, '0')}:00.000000Z`,
+      subject: {
+        $type: 'org.hypercerts.view.defs#accountRef',
+        did,
+      },
+    }))
+    const grouped = groupViewFeedRows({
+      rows,
+      endOfStream: true,
+      limit: 10,
+      grouping,
+    })
+    const actors = new FakeActorReader()
+    const records = new FakeRecordReader()
+    const { resolved } = resolvedFor(grouped.entries, certifiedRecordViews)
+    const output = await new ViewHydratedFeedService(actors, records).getFeed(
+      resolved,
+    )
+
+    expect(grouped.entries).toHaveLength(1)
+    expect(actors.calls).toEqual([[actorDid, ...subjectDids.slice(0, 10)]])
+    expect(records.calls).toEqual([])
+    expect(output.feed).toMatchObject([
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'endorsement',
+        anchor: 'actor',
+        count: 15,
+      },
+    ])
+    const group = output.feed[0]
+    if (group?.$type !== 'org.hypercerts.view.defs#groupView') {
+      throw new Error('Expected a groupView')
+    }
+    expect(group.subjects).toHaveLength(10)
+    expect(
+      group.subjects?.map((member) =>
+        member.ref.$type === 'org.hypercerts.view.defs#accountRef'
+          ? member.ref.did
+          : member.ref.uri,
+      ),
+    ).toEqual(subjectDids.slice(0, 10))
+    expect(output.actors).toHaveLength(11)
+    expect(output.actors.map((actor) => actor.did)).not.toContain(
+      subjectDids[14],
+    )
+    expect(output.records).toEqual([])
+    expectValidFeedOutput(output)
+  })
+
+  it('hydrates a subject-anchored group shared record and only capped actor DIDs', async () => {
+    const grouping: ViewGroupingConfig = {
+      window: 'hour',
+      rules: [{ kind: 'project-follow', anchor: 'subject' }],
+    }
+    const projectUri =
+      'at://did:plc:project01/org.hypercerts.collection/project01'
+    const actorDids = Array.from(
+      { length: 15 },
+      (_, index) => `did:plc:follower${String(index + 1).padStart(2, '0')}`,
+    )
+    const rows: ViewFeedRow[] = actorDids.map((did, index) => ({
+      uri: `at://${did}/app.certified.graph.entityFollow/${String(index)}`,
+      cid,
+      actorDid: did,
+      kind: 'project-follow',
+      sortAt: `2026-07-21T10:${String(59 - index).padStart(2, '0')}:00.000000Z`,
+      subject: {
+        $type: 'org.hypercerts.view.defs#recordRef',
+        uri: projectUri,
+      },
+    }))
+    const grouped = groupViewFeedRows({
+      rows,
+      endOfStream: true,
+      limit: 10,
+      grouping,
+    })
+    const actors = new FakeActorReader()
+    const records = new FakeRecordReader()
+    const { resolved } = resolvedFor(grouped.entries, maearthRecordViews)
+    const output = await new ViewHydratedFeedService(actors, records).getFeed(
+      resolved,
+    )
+
+    expect(actors.calls).toEqual([actorDids.slice(0, 10)])
+    expect(records.calls).toEqual([[projectUri]])
+    expect(output.records).toEqual([
+      { $type: 'org.hypercerts.view.defs#recordViewBasic', uri: projectUri },
+    ])
+    expect(output.feed).toMatchObject([
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'project-follow',
+        anchor: 'subject',
+        count: 15,
+        actors: actorDids.slice(0, 10).map((did) => ({
+          ref: {
+            $type: 'org.hypercerts.view.defs#accountRef',
+            did,
+          },
+        })),
+        subjects: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#recordRef',
+              uri: projectUri,
+            },
+          },
+        ],
+      },
+    ])
+    expect(output.actors).toHaveLength(10)
     expectValidFeedOutput(output)
   })
 })

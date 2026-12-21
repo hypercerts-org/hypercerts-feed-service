@@ -1,6 +1,6 @@
 import type { BlobRef } from '@atproto/lex'
 
-import type { ViewKind, ViewPartyRef } from './types.js'
+import type { ViewGroupAnchor, ViewKind, ViewPartyRef } from './types.js'
 
 /** Protocol-native external image URI. */
 export interface ViewUriImage {
@@ -42,6 +42,26 @@ export interface ViewItem {
   readonly sortAt: string
   readonly createdAt?: string
 }
+
+/** One distinct ref wrapper emitted in groupView actors or subjects. */
+export interface ViewGroupMember {
+  readonly ref: ViewPartyRef
+}
+
+/** One flat grouped row returned by the org.hypercerts.view feed procedures. */
+export interface ViewGroupView {
+  readonly $type: 'org.hypercerts.view.defs#groupView'
+  readonly kind: ViewKind
+  readonly count: number
+  readonly anchor: ViewGroupAnchor
+  readonly actors: readonly ViewGroupMember[]
+  readonly subjects?: readonly ViewGroupMember[]
+  readonly from: string
+  readonly sortAt: string
+}
+
+/** Public feed row emitted by the view procedures. */
+export type ViewFeedOutputRow = ViewItem | ViewGroupView
 
 /** Basic account display view hydrated once per DID. */
 export interface ViewActorBasic {
@@ -109,13 +129,13 @@ export type ViewRecordView =
 
 /** Response body of org.hypercerts.view.getFeedSkeleton. */
 export interface ViewSkeletonOutput {
-  readonly feed: readonly ViewItem[]
+  readonly feed: readonly ViewFeedOutputRow[]
   readonly cursor?: string
 }
 
 /** Response body of org.hypercerts.view.getFeed. */
 export interface ViewGetFeedOutput {
-  readonly feed: readonly ViewItem[]
+  readonly feed: readonly ViewFeedOutputRow[]
   readonly actors: readonly ViewActorBasic[]
   readonly records: readonly ViewRecordView[]
   readonly cursor?: string

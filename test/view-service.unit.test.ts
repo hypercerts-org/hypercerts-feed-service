@@ -14,6 +14,8 @@ import type {
 import { ViewFeedSkeletonService } from '../src/views/service.js'
 import {
   CERTIFIED_NETWORK_FEED_ID,
+  CERTIFIED_NETWORK_GROUPING,
+  CERTIFIED_NETWORK_KINDS,
   CERTIFIED_NETWORK_PARAMS_TYPE,
   createCertifiedNetworkFeed,
   type CertifiedNetworkViewQueryRow,
@@ -171,22 +173,28 @@ describe('ViewFeedSkeletonService', () => {
       Promise.resolve({
         rows: [
           {
-            uri: targetUri,
-            cid,
-            actorDid,
-            kind: 'cert',
-            sortAt: sortValue,
-            createdAt,
+            type: 'item',
+            row: {
+              uri: targetUri,
+              cid,
+              actorDid,
+              kind: 'cert',
+              sortAt: sortValue,
+              createdAt,
+            },
           },
           {
-            uri: updateUri,
-            actorDid: viewerDid,
-            kind: 'update',
-            sortAt: sortValue,
-            context: {
-              $type: 'org.hypercerts.view.defs#recordRef',
-              uri: targetUri,
-              cid: otherCid,
+            type: 'item',
+            row: {
+              uri: updateUri,
+              actorDid: viewerDid,
+              kind: 'update',
+              sortAt: sortValue,
+              context: {
+                $type: 'org.hypercerts.view.defs#recordRef',
+                uri: targetUri,
+                cid: otherCid,
+              },
             },
           },
         ],
@@ -244,6 +252,273 @@ describe('ViewFeedSkeletonService', () => {
   })
 })
 
+describe('grouped view row projection and pagination', () => {
+  it('projects anchored group entries into exact groupView shapes', async () => {
+    const subjectOne = 'did:plc:subject01'
+    const subjectTwo = 'did:plc:subject02'
+    const projectUri =
+      'at://did:plc:project01/org.hypercerts.collection/project01'
+    const groupSortAt = '2026-07-21T10:05:00.000000Z'
+    const groupFrom = '2026-07-21T10:01:00.000000Z'
+    const resolved = resolvedFor(() =>
+      Promise.resolve({
+        rows: [
+          {
+            type: 'group',
+            kind: 'endorsement',
+            anchor: 'actor',
+            count: 3,
+            actors: [
+              {
+                $type: 'org.hypercerts.view.defs#accountRef',
+                did: actorDid,
+              },
+            ],
+            subjects: [
+              {
+                $type: 'org.hypercerts.view.defs#accountRef',
+                did: subjectOne,
+              },
+              {
+                $type: 'org.hypercerts.view.defs#accountRef',
+                did: subjectTwo,
+              },
+            ],
+            sortAt: groupSortAt,
+            from: groupFrom,
+          },
+          {
+            type: 'group',
+            kind: 'project-follow',
+            anchor: 'subject',
+            count: 2,
+            actors: [
+              {
+                $type: 'org.hypercerts.view.defs#accountRef',
+                did: actorDid,
+              },
+            ],
+            subjects: [
+              {
+                $type: 'org.hypercerts.view.defs#recordRef',
+                uri: projectUri,
+              },
+            ],
+            sortAt: groupSortAt,
+            from: groupFrom,
+          },
+          {
+            type: 'group',
+            kind: 'endorsement',
+            anchor: 'actor',
+            count: 1,
+            actors: [
+              {
+                $type: 'org.hypercerts.view.defs#accountRef',
+                did: actorDid,
+              },
+            ],
+            sortAt: groupSortAt,
+            from: groupSortAt,
+          },
+        ],
+      }),
+    )
+
+    const output = await new ViewFeedSkeletonService().getFeedSkeleton(resolved)
+
+    expect(output).toEqual({
+      feed: [
+        {
+          $type: 'org.hypercerts.view.defs#groupView',
+          kind: 'endorsement',
+          count: 3,
+          anchor: 'actor',
+          actors: [
+            {
+              ref: {
+                $type: 'org.hypercerts.view.defs#accountRef',
+                did: actorDid,
+              },
+            },
+          ],
+          subjects: [
+            {
+              ref: {
+                $type: 'org.hypercerts.view.defs#accountRef',
+                did: subjectOne,
+              },
+            },
+            {
+              ref: {
+                $type: 'org.hypercerts.view.defs#accountRef',
+                did: subjectTwo,
+              },
+            },
+          ],
+          from: groupFrom,
+          sortAt: groupSortAt,
+        },
+        {
+          $type: 'org.hypercerts.view.defs#groupView',
+          kind: 'project-follow',
+          count: 2,
+          anchor: 'subject',
+          actors: [
+            {
+              ref: {
+                $type: 'org.hypercerts.view.defs#accountRef',
+                did: actorDid,
+              },
+            },
+          ],
+          subjects: [
+            {
+              ref: {
+                $type: 'org.hypercerts.view.defs#recordRef',
+                uri: projectUri,
+              },
+            },
+          ],
+          from: groupFrom,
+          sortAt: groupSortAt,
+        },
+        {
+          $type: 'org.hypercerts.view.defs#groupView',
+          kind: 'endorsement',
+          count: 1,
+          anchor: 'actor',
+          actors: [
+            {
+              ref: {
+                $type: 'org.hypercerts.view.defs#accountRef',
+                did: actorDid,
+              },
+            },
+          ],
+          from: groupSortAt,
+          sortAt: groupSortAt,
+        },
+      ],
+    })
+    expect(output.feed[2]).not.toHaveProperty('subjects')
+    expect(() => skeletonOutput.schema.parse(output)).not.toThrow()
+  })
+
+  it('paginates a grouped row with a cursor on its oldest underlying item', async () => {
+    const subjectDids = [
+      'did:plc:subject01',
+      'did:plc:subject02',
+      'did:plc:subject03',
+    ]
+    const endorsementRows = subjectDids.map((did, index) =>
+      certifiedRow({
+        uri: `at://${actorDid}/app.certified.badge.award/${String(index)}`,
+        kind: 'endorsement',
+        subject_did: did,
+        sort_value: `2026-07-21T10:0${String(3 - index)}:00.000000Z`,
+      }),
+    )
+    const certRow = certifiedRow({
+      uri: `at://${actorDid}/org.hypercerts.claim.activity/cert`,
+      kind: 'cert',
+      sort_value: '2026-07-21T09:00:00.000000Z',
+    })
+    const database = new FakeViewQueryExecutor<CertifiedNetworkViewQueryRow>([
+      [...endorsementRows, certRow],
+      [certRow],
+    ])
+    const feed = createCertifiedNetworkFeed({ database }, [])
+
+    const firstPage = await feed.loadPage({
+      viewerDid,
+      params: emptyParams,
+      limit: 1,
+    })
+    expect(firstPage.rows).toEqual([
+      {
+        type: 'group',
+        kind: 'endorsement',
+        anchor: 'actor',
+        count: 3,
+        actors: [
+          {
+            $type: 'org.hypercerts.view.defs#accountRef',
+            did: actorDid,
+          },
+        ],
+        subjects: subjectDids.map((did) => ({
+          $type: 'org.hypercerts.view.defs#accountRef',
+          did,
+        })),
+        sortAt: '2026-07-21T10:03:00.000000Z',
+        from: '2026-07-21T10:01:00.000000Z',
+      },
+    ])
+    expect(database.calls[0]?.values[9]).toBe(2000)
+    if (firstPage.cursor === undefined) throw new Error('Expected a cursor')
+    expect(
+      JSON.parse(Buffer.from(firstPage.cursor, 'base64url').toString('utf8')),
+    ).toEqual({
+      version: 1,
+      feedId: CERTIFIED_NETWORK_FEED_ID,
+      value: {
+        value: '2026-07-21T10:01:00.000000Z',
+        uri: endorsementRows[2]?.uri,
+      },
+    })
+
+    const secondPage = await feed.loadPage({
+      viewerDid,
+      params: emptyParams,
+      limit: 1,
+      cursor: firstPage.cursor,
+    })
+    expect(database.calls[1]?.values.slice(7, 10)).toEqual([
+      '2026-07-21T10:01:00.000000Z',
+      endorsementRows[2]?.uri,
+      2000,
+    ])
+    expect(secondPage).toEqual({
+      rows: [
+        {
+          type: 'item',
+          row: {
+            uri: certRow.uri,
+            cid,
+            actorDid,
+            kind: 'cert',
+            sortAt: '2026-07-21T09:00:00.000000Z',
+            createdAt,
+          },
+        },
+      ],
+    })
+  })
+
+  it('uses the scan budget bind and rejects a query returning more rows than budgeted', async () => {
+    expect(CERTIFIED_NETWORK_KINDS).toContain('endorsement')
+    const rows = Array.from({ length: 4 }, (_, index) =>
+      certifiedRow({
+        uri: `at://${actorDid}/org.hypercerts.claim.activity/${String(index)}`,
+      }),
+    )
+    const database = new FakeViewQueryExecutor<CertifiedNetworkViewQueryRow>([
+      rows,
+    ])
+    const feed = createCertifiedNetworkFeed({ database }, [], {
+      ...CERTIFIED_NETWORK_GROUPING,
+      maxGroupSize: 2,
+      maxScanRows: 3,
+    })
+
+    await expect(
+      feed.loadPage({ viewerDid, params: emptyParams, limit: 1 }),
+    ).rejects.toThrow('returned 4 rows after requesting at most 3')
+    expect(database.calls[0]?.values[9]).toBe(3)
+  })
+})
+
 describe('view feed-scoped cursors', () => {
   it('returns a valid second page using the cursor position values', async () => {
     const database = new FakeViewQueryExecutor<CertifiedNetworkViewQueryRow>([
@@ -272,10 +547,11 @@ describe('view feed-scoped cursors', () => {
       params: emptyParams,
       limit: 2,
     })
-    expect(first.rows.map((row) => row.uri)).toEqual([
-      `${targetUri}-1`,
-      `${targetUri}-2`,
-    ])
+    expect(
+      first.rows.map((entry) =>
+        entry.type === 'item' ? entry.row.uri : entry.kind,
+      ),
+    ).toEqual([`${targetUri}-1`, `${targetUri}-2`])
     expect(first.cursor).toBeDefined()
     expect(
       JSON.parse(Buffer.from(first.cursor ?? '', 'base64url').toString('utf8')),
@@ -291,19 +567,22 @@ describe('view feed-scoped cursors', () => {
     expect(second).toEqual({
       rows: [
         {
-          uri: `${targetUri}-4`,
-          cid,
-          actorDid,
-          kind: 'cert',
-          sortAt: '2026-07-21T07:00:00.000000Z',
-          createdAt,
+          type: 'item',
+          row: {
+            uri: `${targetUri}-4`,
+            cid,
+            actorDid,
+            kind: 'cert',
+            sortAt: '2026-07-21T07:00:00.000000Z',
+            createdAt,
+          },
         },
       ],
     })
     expect(database.calls[1]?.values.slice(7, 10)).toEqual([
       '2026-07-21T09:00:00.000000Z',
       `${targetUri}-2`,
-      3,
+      2000,
     ])
   })
 

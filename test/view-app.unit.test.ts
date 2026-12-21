@@ -385,6 +385,78 @@ describe('view HTTP routes', () => {
     expect('cursor' in rawBody).toBe(false)
   })
 
+  it('serves identical grouped rows over HTTP and hydrates only capped group refs', async () => {
+    const subjectDids = Array.from(
+      { length: 12 },
+      (_, index) => `did:plc:subject${String(index + 1).padStart(2, '0')}`,
+    )
+    const rows = subjectDids.map((subjectDid, index) =>
+      certifiedRow({
+        uri: `at://${actorDid}/app.certified.badge.award/${String(index)}`,
+        kind: 'endorsement',
+        subject_did: subjectDid,
+        sort_value: `2026-07-21T10:${String(59 - index).padStart(2, '0')}:00.000000Z`,
+      }),
+    )
+    const actors = fakeActors()
+    const records = fakeRecords()
+    const { app, database } = buildViewApp({
+      responses: [rows, rows],
+      actors,
+      records,
+    })
+
+    const skeletonResponse = await app.fetch(
+      post(skeletonPath, JSON.stringify(viewRequest({ limit: 5 }))),
+    )
+    const skeletonBody: unknown = await skeletonResponse.json()
+    const hydratedResponse = await app.fetch(
+      post(hydratedPath, JSON.stringify(viewRequest({ limit: 5 }))),
+    )
+    const hydratedBody: unknown = await hydratedResponse.json()
+
+    expect(skeletonResponse.status).toBe(200)
+    expect(hydratedResponse.status).toBe(200)
+    expect(database.calls).toHaveLength(2)
+    expect(() => skeletonOutput.schema.parse(skeletonBody)).not.toThrow()
+    expect(() => feedOutput.schema.parse(hydratedBody)).not.toThrow()
+    if (!isJsonObject(skeletonBody) || !isJsonObject(hydratedBody)) {
+      throw new Error('Expected JSON objects')
+    }
+    expect(hydratedBody.feed).toEqual(skeletonBody.feed)
+    expect(skeletonBody.feed).toHaveLength(1)
+    expect(hydratedBody.feed).toMatchObject([
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'endorsement',
+        anchor: 'actor',
+        count: 12,
+        actors: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: actorDid,
+            },
+          },
+        ],
+        subjects: subjectDids.slice(0, 10).map((did) => ({
+          ref: {
+            $type: 'org.hypercerts.view.defs#accountRef',
+            did,
+          },
+        })),
+        from: '2026-07-21T10:48:00.000000Z',
+        sortAt: '2026-07-21T10:59:00.000000Z',
+      },
+    ])
+    expect(actors.calls).toEqual([[actorDid, ...subjectDids.slice(0, 10)]])
+    expect(records.calls).toEqual([])
+    if (!isJsonObject(hydratedBody) || !Array.isArray(hydratedBody.actors)) {
+      throw new Error('Expected hydrated actors array')
+    }
+    expect(hydratedBody.actors).toHaveLength(11)
+  })
+
   it.each([
     ['skeleton', skeletonPath],
     ['hydrated', hydratedPath],
@@ -667,10 +739,13 @@ describe('view HTTP routes', () => {
         Promise.resolve({
           rows: [
             {
-              uri: 'not-an-at-uri',
-              actorDid,
-              kind: 'cert',
-              sortAt: sortValue,
+              type: 'item',
+              row: {
+                uri: 'not-an-at-uri',
+                actorDid,
+                kind: 'cert',
+                sortAt: sortValue,
+              },
             },
           ],
         }),

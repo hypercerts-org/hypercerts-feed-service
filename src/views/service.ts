@@ -4,10 +4,17 @@ import { buildItemView } from './item-view.js'
 import type { ViewRecordContext, ViewRecordReader } from './record-reader.js'
 import { buildRecordView } from './record-views.js'
 import { validCid } from './refs.js'
-import type { ResolvedViewFeedRequest, ViewPartyRef } from './types.js'
 import type {
+  ResolvedViewFeedRequest,
+  ViewFeedEntry,
+  ViewFeedGroupEntry,
+  ViewPartyRef,
+} from './types.js'
+import type {
+  ViewFeedOutputRow,
   ViewGetFeedOutput,
-  ViewItem,
+  ViewGroupMember,
+  ViewGroupView,
   ViewSkeletonOutput,
 } from './view-types.js'
 
@@ -19,6 +26,25 @@ export interface ViewFeedReader {
   getFeed(input: ResolvedViewFeedRequest): Promise<ViewGetFeedOutput>
 }
 
+const groupMembers = (refs: readonly ViewPartyRef[]): ViewGroupMember[] =>
+  refs.map((ref) => ({ ref }))
+
+const buildGroupView = (entry: ViewFeedGroupEntry): ViewGroupView => ({
+  $type: 'org.hypercerts.view.defs#groupView',
+  kind: entry.kind,
+  count: entry.count,
+  anchor: entry.anchor,
+  actors: groupMembers(entry.actors),
+  ...(entry.subjects === undefined || entry.subjects.length === 0
+    ? {}
+    : { subjects: groupMembers(entry.subjects) }),
+  from: entry.from,
+  sortAt: entry.sortAt,
+})
+
+const buildFeedEntry = (entry: ViewFeedEntry): ViewFeedOutputRow =>
+  entry.type === 'item' ? buildItemView(entry.row) : buildGroupView(entry)
+
 const addPartyRef = (
   ref: ViewPartyRef | undefined,
   actorDids: Set<string>,
@@ -28,18 +54,23 @@ const addPartyRef = (
   }
 }
 
-const collectActorDids = (items: readonly ViewItem[]): string[] => {
+const collectActorDids = (feed: readonly ViewFeedOutputRow[]): string[] => {
   const dids = new Set<string>()
-  for (const item of items) {
-    addPartyRef(item.actor, dids)
-    addPartyRef(item.subject, dids)
-    addPartyRef(item.context, dids)
+  for (const row of feed) {
+    if (row.$type === 'org.hypercerts.view.defs#itemView') {
+      addPartyRef(row.actor, dids)
+      addPartyRef(row.subject, dids)
+      addPartyRef(row.context, dids)
+    } else {
+      for (const member of row.actors) addPartyRef(member.ref, dids)
+      for (const member of row.subjects ?? []) addPartyRef(member.ref, dids)
+    }
   }
   return [...dids]
 }
 
 const collectRecordUris = (
-  items: readonly ViewItem[],
+  feed: readonly ViewFeedOutputRow[],
 ): {
   readonly uris: readonly string[]
   readonly fallbacks: ReadonlyMap<string, string | undefined>
@@ -58,22 +89,27 @@ const collectRecordUris = (
       add(ref.uri, ref.cid)
     }
   }
-  for (const item of items) {
-    add(item.uri, item.cid)
-    addRef(item.subject)
-    addRef(item.context)
+  for (const row of feed) {
+    if (row.$type === 'org.hypercerts.view.defs#itemView') {
+      add(row.uri, row.cid)
+      addRef(row.subject)
+      addRef(row.context)
+    } else {
+      for (const member of row.actors) addRef(member.ref)
+      for (const member of row.subjects ?? []) addRef(member.ref)
+    }
   }
   return { uris: [...fallbacks.keys()], fallbacks }
 }
 
-/** Projects a selected page into ordered item rows without hydration queries. */
+/** Projects a selected page into ordered item and group rows without hydration queries. */
 export class ViewFeedSkeletonService implements ViewFeedSkeletonReader {
   async getFeedSkeleton(
     resolved: ResolvedViewFeedRequest,
   ): Promise<ViewSkeletonOutput> {
     const page = await resolved.feed.loadPage(resolved.request)
     return {
-      feed: page.rows.map(buildItemView),
+      feed: page.rows.map(buildFeedEntry),
       ...(page.cursor === undefined ? {} : { cursor: page.cursor }),
     }
   }
@@ -82,6 +118,7 @@ export class ViewFeedSkeletonService implements ViewFeedSkeletonReader {
 /**
  * Coordinates one selection page and at most two bounded hydration batches.
  * Empty pages skip both readers; requested identities are deduplicated before querying.
+ * Group rows contribute only refs present in their emitted capped arrays.
  */
 export class ViewHydratedFeedService implements ViewFeedReader {
   constructor(
@@ -91,7 +128,7 @@ export class ViewHydratedFeedService implements ViewFeedReader {
 
   async getFeed(resolved: ResolvedViewFeedRequest): Promise<ViewGetFeedOutput> {
     const page = await resolved.feed.loadPage(resolved.request)
-    const feed = page.rows.map(buildItemView)
+    const feed = page.rows.map(buildFeedEntry)
     const cursor = page.cursor === undefined ? {} : { cursor: page.cursor }
     if (feed.length === 0) {
       return { feed, actors: [], records: [], ...cursor }

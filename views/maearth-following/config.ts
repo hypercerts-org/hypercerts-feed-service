@@ -151,7 +151,7 @@ const parseMaearthFollowingParams = (
   }
 }
 
-const GROUPING: ViewGroupingConfig = {
+export const MAEARTH_FOLLOWING_GROUPING: ViewGroupingConfig = {
   window: 'hour',
   rules: [
     { kind: 'project-follow', anchor: 'subject' },
@@ -172,6 +172,7 @@ const RECORD_VIEWS: ViewRecordViewsConfig = {
  */
 export const createMaearthFollowingFeed = (
   runtime: ViewSqlRuntime<MaearthFollowingViewQueryRow>,
+  grouping: ViewGroupingConfig = MAEARTH_FOLLOWING_GROUPING,
 ): ViewFeedConfig =>
   defineSqlViewFeed(runtime, {
     id: MAEARTH_FOLLOWING_FEED_ID,
@@ -183,7 +184,7 @@ export const createMaearthFollowingFeed = (
     supportedKinds: MAEARTH_FOLLOWING_KINDS,
     defaultLimit: 20,
     maxLimit: 50,
-    grouping: GROUPING,
+    grouping,
     recordViews: RECORD_VIEWS,
     parseParams: parseMaearthFollowingParams,
     sql: MAEARTH_FOLLOWING_QUERY,

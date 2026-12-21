@@ -7,6 +7,7 @@ import type { ViewSqlQueryExecutor } from '../src/views/sql-feed.js'
 import type { NormalizedViewParams, ViewFeedRow } from '../src/views/types.js'
 import {
   CERTIFIED_NETWORK_FEED_ID,
+  CERTIFIED_NETWORK_GROUPING,
   CERTIFIED_NETWORK_KINDS,
   CERTIFIED_NETWORK_PARAMS_TYPE,
   createCertifiedNetworkFeed,
@@ -142,12 +143,15 @@ describe('certified.network feed config', () => {
     expect(page).toEqual({
       rows: [
         {
-          uri: targetUri,
-          cid,
-          actorDid,
-          kind: 'cert',
-          sortAt: sortValue,
-          createdAt,
+          type: 'item',
+          row: {
+            uri: targetUri,
+            cid,
+            actorDid,
+            kind: 'cert',
+            sortAt: sortValue,
+            createdAt,
+          },
         },
       ],
     })
@@ -162,7 +166,7 @@ describe('certified.network feed config', () => {
       ['endorsement'],
       null,
       null,
-      3,
+      2000,
       FEED_COLLECTIONS,
     ])
     const sql = database.calls[0]?.text ?? ''
@@ -196,7 +200,7 @@ describe('certified.network feed config', () => {
       [],
       null,
       null,
-      6,
+      2000,
       FEED_COLLECTIONS,
     ])
   })
@@ -334,7 +338,7 @@ describe('certified.network feed config', () => {
     }
   })
 
-  it('paginates with limit + 1, emits a feed-scoped cursor, and decodes its position', async () => {
+  it('paginates with the scan budget, emits a feed-scoped cursor, and decodes its position', async () => {
     const first = certifiedRow({ uri: `${targetUri}-b`, cid })
     const second = certifiedRow({
       uri: `${targetUri}-a`,
@@ -353,7 +357,10 @@ describe('certified.network feed config', () => {
       limit: 1,
     })
     expect(firstPage.rows).toHaveLength(1)
-    expect(firstPage.rows[0]?.uri).toBe(first.uri)
+    expect(firstPage.rows[0]).toMatchObject({
+      type: 'item',
+      row: { uri: first.uri },
+    })
     if (firstPage.cursor === undefined) throw new Error('Expected a cursor')
     expect(
       JSON.parse(Buffer.from(firstPage.cursor, 'base64url').toString('utf8')),
@@ -372,12 +379,15 @@ describe('certified.network feed config', () => {
     expect(secondPage).toEqual({
       rows: [
         {
-          uri: second.uri,
-          cid,
-          actorDid,
-          kind: 'cert',
-          sortAt: second.sort_value,
-          createdAt,
+          type: 'item',
+          row: {
+            uri: second.uri,
+            cid,
+            actorDid,
+            kind: 'cert',
+            sortAt: second.sort_value,
+            createdAt,
+          },
         },
       ],
     })
@@ -417,6 +427,11 @@ describe('certified.network feed config', () => {
         ]),
       },
       [],
+      {
+        ...CERTIFIED_NETWORK_GROUPING,
+        maxGroupSize: 2,
+        maxScanRows: 2,
+      },
     )
     await expect(
       overflowing.loadPage({ viewerDid, params: emptyParams, limit: 1 }),
@@ -466,12 +481,15 @@ describe('maearth.following feed config', () => {
     expect(page).toEqual({
       rows: [
         {
-          uri: updateUri,
-          cid,
-          actorDid,
-          kind: 'update',
-          sortAt: sortValue,
-          createdAt,
+          type: 'item',
+          row: {
+            uri: updateUri,
+            cid,
+            actorDid,
+            kind: 'update',
+            sortAt: sortValue,
+            createdAt,
+          },
         },
       ],
     })
@@ -482,7 +500,7 @@ describe('maearth.following feed config', () => {
       ['update'],
       null,
       null,
-      6,
+      2000,
     ])
     const sql = database.calls[0]?.text ?? ''
     expect(sql).toContain("THEN 'project-follow'")
@@ -633,7 +651,10 @@ describe('maearth.following feed config', () => {
       limit: 1,
       cursor: firstPage.cursor,
     })
-    expect(secondPage.rows[0]?.uri).toBe(second.uri)
+    expect(secondPage.rows[0]).toMatchObject({
+      type: 'item',
+      row: { uri: second.uri },
+    })
     expect(secondPage.cursor).toBeUndefined()
     expect(database.calls[1]?.values).toEqual([
       viewerDid,
@@ -641,7 +662,7 @@ describe('maearth.following feed config', () => {
       [],
       sortValue,
       first.uri,
-      2,
+      2000,
     ])
 
     const wrongCursor = encodeCursor(
