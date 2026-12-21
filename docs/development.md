@@ -53,7 +53,7 @@ SMOKE_DATABASE_URL='postgresql://postgres:postgres@localhost:5432/happyview_feed
   npm run smoke:views
 ```
 
-The script assumes `dist/src/server.js` is built, creates the minimal HappyView tables if absent, seeds synthetic records with a unique suffix, boots the built service on a local port, exercises `describeViews`, `getFeedSkeleton`, `getFeed`, both registered view feeds, grouped rows, typed record views including MaEarth `engagementView` counts, cursors, and error statuses, then stops the server process and deletes seeded rows. CI runs this step after integration tests and the build against the same disposable PostgreSQL service. Never point it at a shared, staging, or production database.
+The script assumes `dist/src/server.js` is built, creates the minimal HappyView tables if absent, seeds synthetic records with a unique suffix, boots the built service on a local port, exercises `describeViews`, `getFeedSkeleton`, `getFeed`, both registered view feeds, grouped rows including the raw-row scan-budget fallback, typed record views including MaEarth `engagementView` counts, cursors, and error statuses, then stops the server process and deletes seeded rows. CI runs this step after integration tests and the build against the same disposable PostgreSQL service. Never point it at a shared, staging, or production database.
 
 ## Releases
 

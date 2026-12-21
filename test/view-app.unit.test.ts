@@ -630,6 +630,80 @@ describe('view HTTP routes', () => {
   )
 
   it.each([
+    [
+      CERTIFIED_NETWORK_FEED_ID,
+      CERTIFIED_NETWORK_PARAMS_TYPE,
+      ['kinds', 'trustedEvaluators', 'organizationQuality'],
+    ],
+    [
+      MAEARTH_FOLLOWING_FEED_ID,
+      MAEARTH_FOLLOWING_PARAMS_TYPE,
+      ['kinds', 'actorDid'],
+    ],
+  ] as const)(
+    'names feed, expected $type, and accepted fields for %s params missing $type on both POST procedures',
+    async (feedId, expectedParamsType, acceptedFields) => {
+      for (const url of [skeletonPath, hydratedPath]) {
+        let queryCalls = 0
+        const database: ViewFeedDatabase = {
+          query: () => {
+            queryCalls += 1
+            return Promise.reject(
+              new Error('missing params $type must not query feed data'),
+            )
+          },
+        }
+        const registry = createRegisteredViewRegistry(database, {
+          trustedQualityLabelerDids: [],
+        })
+        const app = createApp(
+          compatibleDatabase,
+          {
+            skeleton: emptyLegacySkeleton(),
+            hydrated: emptyLegacyHydrated(),
+            views: {
+              registry,
+              skeleton: new ViewFeedSkeletonService(),
+              hydrated: new ViewHydratedFeedService(
+                fakeActors(),
+                fakeRecords(),
+              ),
+            },
+          },
+          new Metrics(),
+          logger,
+        )
+
+        const response = await app.fetch(
+          post(
+            url,
+            JSON.stringify({
+              feedId,
+              viewerDid,
+              params: {},
+            }),
+          ),
+        )
+        const body: unknown = await response.json()
+
+        expect(response.status).toBe(400)
+        if (!isJsonObject(body)) throw new Error('Expected an error object')
+        expect(body.error).toBe('InvalidRequest')
+        if (typeof body.message !== 'string') {
+          throw new Error('Expected the error response to include a message')
+        }
+        expect(body.message).toContain(feedId)
+        expect(body.message).toContain('params.$type')
+        expect(body.message).toContain(expectedParamsType)
+        for (const field of acceptedFields) {
+          expect(body.message).toContain(field)
+        }
+        expect(queryCalls).toBe(0)
+      }
+    },
+  )
+
+  it.each([
     ['skeleton', skeletonPath],
     ['hydrated', hydratedPath],
   ] as const)(

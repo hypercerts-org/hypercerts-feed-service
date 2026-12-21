@@ -60,7 +60,7 @@ TEST_DATABASE_URL='postgresql://...' npm run test:integration:happyview
 
 Never target a shared, staging, or production database. The suite creates contractual tables and rows but does not drop or truncate existing tables. `test:integration:happyview` requires `psql`, checks the HappyView columns used by the service (including `happyview_record_refs`, its primary key, and its `(target_uri, collection)` index), then runs the behavior suite. The suite writes synthetic records and labels and does not apply migrations. It does not test real record or label ingestion; never target a shared, staging, or production database.
 
-`npm run smoke:views` boots the built `dist/src/server.js` against a disposable PostgreSQL 16+ database in `SMOKE_DATABASE_URL`, creates minimal HappyView tables if absent, seeds synthetic records, exercises `describeViews`, `getFeed`, `getFeedSkeleton`, grouping, typed/engagement views, cursors, and errors over HTTP, then cleans seeded rows. Never point it at a shared, staging, or production database.
+`npm run smoke:views` boots the built `dist/src/server.js` against a disposable PostgreSQL 16+ database in `SMOKE_DATABASE_URL`, creates minimal HappyView tables if absent, seeds synthetic records, exercises `describeViews`, `getFeed`, `getFeedSkeleton`, grouping including raw-row scan-budget fallback, typed/engagement views, cursors, and errors over HTTP, then cleans seeded rows. Never point it at a shared, staging, or production database.
 
 CI and exact-commit release validation run:
 

@@ -14,6 +14,7 @@ import { FeedErrorCode } from './feed/errors.js'
 import type { FeedSkeletonReader } from './feed/service.js'
 import type { HydratedFeedReader } from './hydration/service.js'
 import type { Metrics } from './metrics.js'
+import { acceptedViewParamFields, viewFeedLabel } from './views/params.js'
 import type { ViewFeedRegistry } from './views/registry.js'
 import type { ViewFeedReader, ViewFeedSkeletonReader } from './views/service.js'
 
@@ -196,27 +197,62 @@ const readBoundedRequest = async (
   })
 }
 
-const rejectMalformedJson = async (
+const isJsonObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const VIEW_POST_NSIDS: ReadonlySet<string> = new Set([
+  'org.hypercerts.view.getFeed',
+  'org.hypercerts.view.getFeedSkeleton',
+])
+
+const parseRequestBodyJson = async (
   request: Request,
-): Promise<Response | undefined> => {
+): Promise<
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly response: Response }
+> => {
   try {
-    await request.clone().json()
-    return undefined
+    return { ok: true, value: await request.clone().json() }
   } catch {
-    return jsonResponse(
-      {
-        error: FeedErrorCode.InvalidRequest,
-        message:
-          'Request body is not valid JSON; correct the JSON syntax and retry.',
-      },
-      400,
-    )
+    return {
+      ok: false,
+      response: jsonResponse(
+        {
+          error: FeedErrorCode.InvalidRequest,
+          message:
+            'Request body is not valid JSON; correct the JSON syntax and retry.',
+        },
+        400,
+      ),
+    }
   }
+}
+
+const viewMissingParamsTypeMessage = (
+  nsid: string | undefined,
+  body: unknown,
+  registry: ViewFeedRegistry | undefined,
+): string | undefined => {
+  if (
+    nsid === undefined ||
+    registry === undefined ||
+    !VIEW_POST_NSIDS.has(nsid) ||
+    !isJsonObject(body)
+  ) {
+    return undefined
+  }
+  const { feedId, params } = body
+  if (typeof feedId !== 'string' || !registry.has(feedId)) return undefined
+  if (!isJsonObject(params) || typeof params.$type === 'string')
+    return undefined
+  const feed = registry.get(feedId)
+  return `params for ${viewFeedLabel(feed)} is missing $type; set params.$type to ${JSON.stringify(feed.paramsType)} with accepted fields (${acceptedViewParamFields(feed)}) and retry.`
 }
 
 const normalizeLexiconValidationError = async (
   response: Response,
   nsid: string | undefined,
+  enrichedMessage: string | undefined,
 ): Promise<Response> => {
   if (nsid === undefined) return response
   if (response.status !== 400) return response
@@ -244,7 +280,9 @@ const normalizeLexiconValidationError = async (
   return jsonResponse(
     {
       error: FeedErrorCode.InvalidRequest,
-      message: `Request body does not match ${nsid}; correct the missing or invalid field and retry.${detail}`,
+      message:
+        enrichedMessage ??
+        `Request body does not match ${nsid}; correct the missing or invalid field and retry.${detail}`,
     },
     400,
   )
@@ -338,12 +376,14 @@ const handleFeedRequest = async (
   originalRequest: Request,
   matchedRoute: XrpcRoute | undefined,
   router: LexRouter,
+  viewRegistry: ViewFeedRegistry | undefined,
 ): Promise<Response> => {
   if (matchedRoute && originalRequest.method !== matchedRoute.method) {
     return methodNotAllowed(matchedRoute.method)
   }
 
   let request = originalRequest
+  let parsedBody: unknown
   if (matchedRoute?.method === 'POST') {
     const bounded = await readBoundedRequest(originalRequest)
     if (bounded instanceof Response) {
@@ -351,16 +391,17 @@ const handleFeedRequest = async (
     }
     request = bounded
 
-    const malformedJson = await rejectMalformedJson(request)
-    if (malformedJson) {
-      return malformedJson
-    }
+    const parsed = await parseRequestBodyJson(request)
+    if (!parsed.ok) return parsed.response
+    parsedBody = parsed.value
   }
 
+  const nsid = matchedRoute?.method === 'POST' ? matchedRoute.nsid : undefined
   const response = await router.fetch(request)
   return normalizeLexiconValidationError(
     response,
-    matchedRoute?.method === 'POST' ? matchedRoute.nsid : undefined,
+    nsid,
+    viewMissingParamsTypeMessage(nsid, parsedBody, viewRegistry),
   )
 }
 
@@ -371,6 +412,7 @@ const handleRequest = async (
   router: LexRouter,
   metrics: Metrics,
   serviceDid: string | undefined,
+  viewRegistry: ViewFeedRegistry | undefined,
 ): Promise<Response> => {
   const matchedFeedRoute = xrpcRoute(pathname)
 
@@ -386,7 +428,12 @@ const handleRequest = async (
   } else if (pathname === '/.well-known/did.json') {
     response = handleDidDocumentRequest(request, serviceDid)
   } else {
-    response = await handleFeedRequest(request, matchedFeedRoute, router)
+    response = await handleFeedRequest(
+      request,
+      matchedFeedRoute,
+      router,
+      viewRegistry,
+    )
   }
 
   return matchedFeedRoute ? withCorsHeaders(response) : response
@@ -458,6 +505,7 @@ export const createApp = (
         router,
         metrics,
         serviceDid,
+        services.views?.registry,
       )
       status = response.status
       if (matchedFeedRoute !== undefined) {
