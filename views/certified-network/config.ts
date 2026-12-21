@@ -173,7 +173,7 @@ const parseCertifiedNetworkParams = (
   }
 }
 
-const GROUPING: ViewGroupingConfig = {
+export const CERTIFIED_NETWORK_GROUPING: ViewGroupingConfig = {
   window: 'hour',
   rules: [{ kind: 'endorsement', anchor: 'actor' }],
 }
@@ -200,6 +200,7 @@ const RECORD_VIEWS: ViewRecordViewsConfig = {
 export const createCertifiedNetworkFeed = (
   runtime: ViewSqlRuntime<CertifiedNetworkViewQueryRow>,
   trustedQualityLabelerDids: readonly string[],
+  grouping: ViewGroupingConfig = CERTIFIED_NETWORK_GROUPING,
 ): ViewFeedConfig<CertifiedNetworkViewParams> =>
   defineSqlViewFeed<CertifiedNetworkViewQueryRow, CertifiedNetworkViewParams>(
     runtime,
@@ -213,7 +214,7 @@ export const createCertifiedNetworkFeed = (
       supportedKinds: CERTIFIED_NETWORK_KINDS,
       defaultLimit: 20,
       maxLimit: 50,
-      grouping: GROUPING,
+      grouping,
       recordViews: RECORD_VIEWS,
       parseParams: parseCertifiedNetworkParams,
       sql: CERTIFIED_NETWORK_QUERY,

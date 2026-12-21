@@ -7,8 +7,10 @@ import {
   type CursorCodec,
   type FeedCursor,
 } from '../feed/cursor.js'
+import { groupViewFeedRows, resolveViewGroupingLimits } from './grouping.js'
 import type {
   NormalizedViewParams,
+  ViewCursorPosition,
   ViewFeedConfig,
   ViewFeedMetadata,
   ViewFeedPage,
@@ -49,62 +51,104 @@ export interface ViewSqlFeedDefinition<
   readonly mapRow: (row: Row) => ViewFeedRow
 }
 
-const viewRowCursor: CursorCodec<FeedCursor, ViewFeedRow> = {
+const viewPositionCursor: CursorCodec<FeedCursor, ViewCursorPosition> = {
   decode: (value) => timestampUriCursor.decode(value),
-  encode: (row) =>
+  encode: (position) =>
     timestampUriCursor.encode({
-      uri: row.uri,
-      sortValue: row.sortAt,
+      uri: position.uri,
+      sortValue: position.sortAt,
     }),
 }
 
-/** Builds one view feed over one query executor with limit + 1 pagination and a feed-scoped cursor. */
+/** Builds one view feed over one query executor with feed-scoped cursor pagination. */
 export const defineSqlViewFeed = <
   Row extends QueryResultRow,
   Params extends NormalizedViewParams = NormalizedViewParams,
 >(
   runtime: ViewSqlRuntime<Row>,
   definition: ViewSqlFeedDefinition<Row, Params>,
-): ViewFeedConfig<Params> => ({
-  id: definition.id,
-  description: definition.description,
-  requiresViewer: definition.requiresViewer,
-  paramsType: definition.paramsType,
-  acceptedParams: definition.acceptedParams,
-  supportedKinds: definition.supportedKinds,
-  defaultLimit: definition.defaultLimit,
-  maxLimit: definition.maxLimit,
-  ...(definition.grouping === undefined
-    ? {}
-    : { grouping: definition.grouping }),
-  recordViews: definition.recordViews,
-  ...(definition.customRecordViews === undefined
-    ? {}
-    : { customRecordViews: definition.customRecordViews }),
-  ...(definition.hydrateRecords === undefined
-    ? {}
-    : { hydrateRecords: definition.hydrateRecords }),
-  parseParams: definition.parseParams,
-  async loadPage(request): Promise<ViewFeedPage> {
-    const cursor = decodeCursor(definition.id, request.cursor, viewRowCursor)
-    const fetchLimit = request.limit + 1
-    const values = definition.bind({ request, cursor, fetchLimit })
-    const result = await runtime.database.query(definition.sql, values)
-    if (result.rows.length > fetchLimit) {
-      throw new Error(
-        `View feed query for ${JSON.stringify(definition.id)} returned ${String(result.rows.length)} rows after requesting at most ${String(fetchLimit)}; apply the registered limit inside the SQL statement.`,
-      )
-    }
+): ViewFeedConfig<Params> => {
+  const grouping = definition.grouping
+  const groupingLimits =
+    grouping === undefined ? undefined : resolveViewGroupingLimits(grouping)
+  const groupingEnabled = grouping !== undefined && grouping.rules.length > 0
 
-    const hasNext = result.rows.length > request.limit
-    const selected = hasNext ? result.rows.slice(0, request.limit) : result.rows
-    const rows = selected.map(definition.mapRow)
-    const last = rows.at(-1)
-    return {
-      rows,
-      ...(hasNext && last !== undefined
-        ? { cursor: encodeCursor(definition.id, last, viewRowCursor) }
-        : {}),
-    }
-  },
-})
+  return {
+    id: definition.id,
+    description: definition.description,
+    requiresViewer: definition.requiresViewer,
+    paramsType: definition.paramsType,
+    acceptedParams: definition.acceptedParams,
+    supportedKinds: definition.supportedKinds,
+    defaultLimit: definition.defaultLimit,
+    maxLimit: definition.maxLimit,
+    ...(definition.grouping === undefined
+      ? {}
+      : { grouping: definition.grouping }),
+    recordViews: definition.recordViews,
+    ...(definition.customRecordViews === undefined
+      ? {}
+      : { customRecordViews: definition.customRecordViews }),
+    ...(definition.hydrateRecords === undefined
+      ? {}
+      : { hydrateRecords: definition.hydrateRecords }),
+    parseParams: definition.parseParams,
+    async loadPage(request): Promise<ViewFeedPage> {
+      const cursor = decodeCursor(
+        definition.id,
+        request.cursor,
+        viewPositionCursor,
+      )
+      const fetchLimit =
+        groupingEnabled && groupingLimits !== undefined
+          ? groupingLimits.maxScanRows
+          : request.limit + 1
+      const values = definition.bind({ request, cursor, fetchLimit })
+      const result = await runtime.database.query(definition.sql, values)
+      if (result.rows.length > fetchLimit) {
+        throw new Error(
+          `View feed query for ${JSON.stringify(definition.id)} returned ${String(result.rows.length)} rows after requesting at most ${String(fetchLimit)}; apply the registered limit inside the SQL statement.`,
+        )
+      }
+
+      const mapped = result.rows.map(definition.mapRow)
+      if (grouping === undefined || grouping.rules.length === 0) {
+        const hasNext = mapped.length > request.limit
+        const selected = hasNext ? mapped.slice(0, request.limit) : mapped
+        const rows = selected.map((row) => ({ type: 'item' as const, row }))
+        const last = selected.at(-1)
+        return {
+          rows,
+          ...(hasNext && last !== undefined
+            ? {
+                cursor: encodeCursor(
+                  definition.id,
+                  { sortAt: last.sortAt, uri: last.uri },
+                  viewPositionCursor,
+                ),
+              }
+            : {}),
+        }
+      }
+
+      const grouped = groupViewFeedRows({
+        rows: mapped,
+        endOfStream: result.rows.length < fetchLimit,
+        limit: request.limit,
+        grouping,
+      })
+      return {
+        rows: grouped.entries,
+        ...(grouped.nextPosition === undefined
+          ? {}
+          : {
+              cursor: encodeCursor(
+                definition.id,
+                grouped.nextPosition,
+                viewPositionCursor,
+              ),
+            }),
+      }
+    },
+  }
+}

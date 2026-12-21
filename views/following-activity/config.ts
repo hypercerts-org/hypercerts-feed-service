@@ -157,7 +157,7 @@ const parseFollowingActivityParams = (
   }
 }
 
-const GROUPING: ViewGroupingConfig = {
+export const FOLLOWING_ACTIVITY_GROUPING: ViewGroupingConfig = {
   window: 'hour',
   rules: [
     { kind: 'project-follow', anchor: 'subject' },
@@ -178,6 +178,7 @@ const RECORD_VIEWS: ViewRecordViewsConfig = {
  */
 export const createFollowingActivityFeed = (
   runtime: ViewSqlRuntime<FollowingActivityViewQueryRow>,
+  grouping: ViewGroupingConfig = FOLLOWING_ACTIVITY_GROUPING,
 ): ViewFeedConfig<FollowingActivityViewParams> =>
   defineSqlViewFeed<FollowingActivityViewQueryRow, FollowingActivityViewParams>(
     runtime,
@@ -191,7 +192,7 @@ export const createFollowingActivityFeed = (
       supportedKinds: FOLLOWING_ACTIVITY_KINDS,
       defaultLimit: 20,
       maxLimit: 50,
-      grouping: GROUPING,
+      grouping,
       recordViews: RECORD_VIEWS,
       parseParams: parseFollowingActivityParams,
       sql: FOLLOWING_ACTIVITY_QUERY,

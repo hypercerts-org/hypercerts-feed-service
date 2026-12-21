@@ -22,8 +22,13 @@ import {
 } from '../src/views/service.js'
 import type { ViewActorReader } from '../src/views/actor-reader.js'
 import type { ViewRecordReader } from '../src/views/record-reader.js'
+import type {
+  ViewFeedOutputRow,
+  ViewGroupView,
+} from '../src/views/view-types.js'
 import {
   CERTIFIED_NETWORK_FEED_ID,
+  CERTIFIED_NETWORK_GROUPING,
   CERTIFIED_NETWORK_PARAMS_TYPE,
   createCertifiedNetworkFeed,
   type CertifiedNetworkViewQueryRow,
@@ -98,6 +103,61 @@ const recordReader = new PostgresViewRecordReader({
   ): Promise<{ readonly rows: readonly ViewRecordQueryRow[] }> =>
     pool.query<ViewRecordQueryRow>(text, [...values]),
 })
+
+const itemViewUris = (feed: readonly ViewFeedOutputRow[]): string[] =>
+  feed.flatMap((row) =>
+    row.$type === 'org.hypercerts.view.defs#itemView' ? [row.uri] : [],
+  )
+
+const itemViews = (feed: readonly ViewFeedOutputRow[]) =>
+  feed.filter(
+    (row): row is Extract<ViewFeedOutputRow, { uri: string }> =>
+      row.$type === 'org.hypercerts.view.defs#itemView',
+  )
+
+const groupViews = (feed: readonly ViewFeedOutputRow[]): ViewGroupView[] =>
+  feed.filter(
+    (row): row is ViewGroupView =>
+      row.$type === 'org.hypercerts.view.defs#groupView',
+  )
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const decodeViewCursor = (
+  cursor: string,
+): {
+  readonly version: number
+  readonly feedId: string
+  readonly value: { readonly value: string; readonly uri: string }
+} => {
+  const parsed: unknown = JSON.parse(
+    Buffer.from(cursor, 'base64url').toString('utf8'),
+  )
+  if (
+    !isRecord(parsed) ||
+    typeof parsed.version !== 'number' ||
+    typeof parsed.feedId !== 'string' ||
+    !isRecord(parsed.value) ||
+    typeof parsed.value.value !== 'string' ||
+    typeof parsed.value.uri !== 'string'
+  ) {
+    throw new Error('Expected a version 1 view cursor payload')
+  }
+  return {
+    version: parsed.version,
+    feedId: parsed.feedId,
+    value: { value: parsed.value.value, uri: parsed.value.uri },
+  }
+}
+
+const viewDatabase = {
+  query: (
+    text: string,
+    values: readonly unknown[] = [],
+  ): Promise<{ readonly rows: readonly CertifiedNetworkViewQueryRow[] }> =>
+    pool.query<CertifiedNetworkViewQueryRow>(text, [...values]),
+}
 
 const registry = new ViewFeedRegistry([certifiedFeed, followingFeed])
 const skeletonService = new ViewFeedSkeletonService()
@@ -307,9 +367,8 @@ describe('view procedures against Postgres', () => {
     const firstPage = await hydratedService.getFeed(firstResolved)
     expect(feedOutput.schema.parse(firstPage)).toEqual(firstPage)
     expect(firstPage.feed).toHaveLength(2)
-    expect(firstPage.feed.map((row) => row.uri)).toEqual(
-      skeleton.feed.map((row) => row.uri),
-    )
+    expect(firstPage.feed).toEqual(skeleton.feed)
+    expect(itemViewUris(firstPage.feed)).toEqual(itemViewUris(skeleton.feed))
     expect(firstPage.actors).toContainEqual({
       did: author,
       displayName: 'Certified Author',
@@ -332,8 +391,8 @@ describe('view procedures against Postgres', () => {
     expect(secondPage.cursor).toBeUndefined()
 
     const allUris = [
-      ...firstPage.feed.map((row) => row.uri),
-      ...secondPage.feed.map((row) => row.uri),
+      ...itemViewUris(firstPage.feed),
+      ...itemViewUris(secondPage.feed),
     ]
     expect(new Set(allUris)).toEqual(
       new Set([seeded.activity, seeded.collection, seeded.update]),
@@ -404,7 +463,7 @@ describe('view procedures against Postgres', () => {
     const resolved = resolveRequest(certifiedRequest(viewer))
     const output = await hydratedService.getFeed(resolved)
 
-    expect(output.feed.map((row) => row.uri)).toEqual([evaluation])
+    expect(itemViewUris(output.feed)).toEqual([evaluation])
     expect(output.records).toEqual(
       expect.arrayContaining([
         {
@@ -462,19 +521,75 @@ describe('view procedures against Postgres', () => {
     const resolved = resolveRequest(followingRequest(viewer))
     const skeleton = await skeletonService.getFeedSkeleton(resolved)
     expect(skeletonOutput.schema.parse(skeleton)).toEqual(skeleton)
-    expect(skeleton.feed.map((row) => row.uri)).toEqual([
-      update,
-      follow,
-      viewerFollow,
+    expect(itemViews(skeleton.feed)).toHaveLength(1)
+    expect(skeleton.feed).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#itemView',
+        uri: update,
+        cid,
+        kind: 'update',
+        actor: {
+          $type: 'org.hypercerts.view.defs#accountRef',
+          did: author,
+        },
+        sortAt: '2026-07-21T10:00:00.000000Z',
+        createdAt: '2026-07-21T10:00:00Z',
+      },
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'project-follow',
+        count: 1,
+        anchor: 'subject',
+        actors: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: author,
+            },
+          },
+        ],
+        subjects: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#recordRef',
+              uri: projectUri,
+            },
+          },
+        ],
+        from: '2026-07-21T09:00:00.000000Z',
+        sortAt: '2026-07-21T09:00:00.000000Z',
+      },
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'account-follow',
+        count: 1,
+        anchor: 'subject',
+        actors: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: viewer,
+            },
+          },
+        ],
+        subjects: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: author,
+            },
+          },
+        ],
+        from: '2026-07-20T00:00:00.000000Z',
+        sortAt: '2026-07-20T00:00:00.000000Z',
+      },
     ])
+    expect(follow).toBeTruthy()
+    expect(viewerFollow).toBeTruthy()
 
     const output = await hydratedService.getFeed(resolved)
     expect(feedOutput.schema.parse(output)).toEqual(output)
-    expect(output.feed.map((row) => row.uri)).toEqual([
-      update,
-      follow,
-      viewerFollow,
-    ])
+    expect(output.feed).toEqual(skeleton.feed)
 
     const records = new Map(
       output.records.map((record) => [record.uri, record]),
@@ -521,5 +636,508 @@ describe('view procedures against Postgres', () => {
     expect(output).toEqual({ feed: [], actors: [], records: [] })
     expect(actorCalls).toBe(0)
     expect(recordCalls).toBe(0)
+  })
+})
+
+describe('grouped view rows against Postgres', () => {
+  it('groups certified-network endorsements by actor and hour with capped subjects and cursor pages', async () => {
+    const viewer = did()
+    const author = did()
+    await seed(
+      viewer,
+      'app.certified.graph.follow',
+      { subject: author },
+      { createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const definition = await seed(
+      author,
+      'app.certified.badge.definition',
+      { badgeType: 'endorsement' },
+      { key: 'definition', createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const subjectDids = Array.from({ length: 14 }, () => did())
+    const hourElevenAwards: { readonly uri: string; readonly did: string }[] =
+      []
+    for (let index = 0; index < 12; index += 1) {
+      const subjectDid = subjectDids[index]
+      if (subjectDid === undefined) throw new Error('Missing subject DID')
+      const minute = String(50 - index).padStart(2, '0')
+      const uri = await seed(
+        author,
+        'app.certified.badge.award',
+        {
+          badge: { uri: definition, cid },
+          subject: { $type: 'app.certified.defs#did', did: subjectDid },
+        },
+        {
+          key: `award-11-${String(index)}`,
+          createdAt: `2026-07-21T11:${minute}:00Z`,
+        },
+      )
+      hourElevenAwards.push({ uri, did: subjectDid })
+    }
+    for (const [offset, index] of [12, 13].entries()) {
+      const subjectDid = subjectDids[index]
+      if (subjectDid === undefined) throw new Error('Missing subject DID')
+      const minute = offset === 0 ? '30' : '20'
+      await seed(
+        author,
+        'app.certified.badge.award',
+        {
+          badge: { uri: definition, cid },
+          subject: { $type: 'app.certified.defs#did', did: subjectDid },
+        },
+        {
+          key: `award-10-${String(index)}`,
+          createdAt: `2026-07-21T10:${minute}:00Z`,
+        },
+      )
+    }
+
+    const resolved = resolveRequest(certifiedRequest(viewer))
+    const skeleton = await skeletonService.getFeedSkeleton(resolved)
+    const output = await hydratedService.getFeed(resolved)
+
+    expect(skeletonOutput.schema.parse(skeleton)).toEqual(skeleton)
+    expect(feedOutput.schema.parse(output)).toEqual(output)
+    expect(output.feed).toEqual(skeleton.feed)
+    expect(groupViews(output.feed)).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'endorsement',
+        count: 12,
+        anchor: 'actor',
+        actors: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: author,
+            },
+          },
+        ],
+        subjects: subjectDids.slice(0, 10).map((did) => ({
+          ref: {
+            $type: 'org.hypercerts.view.defs#accountRef',
+            did,
+          },
+        })),
+        from: '2026-07-21T11:39:00.000000Z',
+        sortAt: '2026-07-21T11:50:00.000000Z',
+      },
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'endorsement',
+        count: 2,
+        anchor: 'actor',
+        actors: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: author,
+            },
+          },
+        ],
+        subjects: subjectDids.slice(12, 14).map((did) => ({
+          ref: {
+            $type: 'org.hypercerts.view.defs#accountRef',
+            did,
+          },
+        })),
+        from: '2026-07-21T10:20:00.000000Z',
+        sortAt: '2026-07-21T10:30:00.000000Z',
+      },
+    ])
+    expect(output.records).toEqual([])
+    const hydratedActorDids = new Set(output.actors.map((actor) => actor.did))
+    for (const did of [
+      author,
+      ...subjectDids.slice(0, 10),
+      ...subjectDids.slice(12, 14),
+    ]) {
+      expect(hydratedActorDids).toContain(did)
+    }
+    expect(hydratedActorDids).not.toContain(subjectDids[10])
+    expect(hydratedActorDids).not.toContain(subjectDids[11])
+    expect(output.actors).toHaveLength(13)
+
+    const pageOne = await hydratedService.getFeed(
+      resolveRequest(certifiedRequest(viewer, { limit: 1 })),
+    )
+    expect(groupViews(pageOne.feed)).toMatchObject([{ count: 12 }])
+    if (pageOne.cursor === undefined)
+      throw new Error('Expected page one cursor')
+    expect(decodeViewCursor(pageOne.cursor)).toEqual({
+      version: 1,
+      feedId: CERTIFIED_NETWORK_FEED_ID,
+      value: {
+        value: '2026-07-21T11:39:00.000000Z',
+        uri: hourElevenAwards[11]?.uri,
+      },
+    })
+    expect(
+      await skeletonService.getFeedSkeleton(
+        resolveRequest(certifiedRequest(viewer, { limit: 1 })),
+      ),
+    ).toMatchObject({ feed: pageOne.feed, cursor: pageOne.cursor })
+
+    const pageTwo = await hydratedService.getFeed(
+      resolveRequest(
+        certifiedRequest(viewer, { limit: 1, cursor: pageOne.cursor }),
+      ),
+    )
+    expect(feedOutput.schema.parse(pageTwo)).toEqual(pageTwo)
+    expect(groupViews(pageTwo.feed)).toMatchObject([{ count: 2 }])
+    expect(pageTwo.cursor).toBeUndefined()
+  })
+
+  it('splits and drops trailing groups with a max size and scan budget override without losing items', async () => {
+    const viewer = did()
+    const author = did()
+    await seed(
+      viewer,
+      'app.certified.graph.follow',
+      { subject: author },
+      { createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const definition = await seed(
+      author,
+      'app.certified.badge.definition',
+      { badgeType: 'endorsement' },
+      { key: 'definition', createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const subjectDids = Array.from({ length: 5 }, () => did())
+    const awardUris: string[] = []
+    for (let index = 0; index < 5; index += 1) {
+      const subjectDid = subjectDids[index]
+      if (subjectDid === undefined) throw new Error('Missing subject DID')
+      awardUris.push(
+        await seed(
+          author,
+          'app.certified.badge.award',
+          {
+            badge: { uri: definition, cid },
+            subject: { $type: 'app.certified.defs#did', did: subjectDid },
+          },
+          {
+            key: `award-${String(index)}`,
+            createdAt: `2026-07-21T10:0${String(5 - index)}:00Z`,
+          },
+        ),
+      )
+    }
+    const limitedFeed = createCertifiedNetworkFeed(
+      { database: viewDatabase },
+      [],
+      {
+        ...CERTIFIED_NETWORK_GROUPING,
+        maxGroupSize: 3,
+        maxScanRows: 5,
+      },
+    )
+    const limitedRegistry = new ViewFeedRegistry([limitedFeed, followingFeed])
+
+    const pageOne = await hydratedService.getFeed(
+      resolveRequest(certifiedRequest(viewer), limitedRegistry),
+    )
+    expect(feedOutput.schema.parse(pageOne)).toEqual(pageOne)
+    expect(groupViews(pageOne.feed)).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'endorsement',
+        count: 3,
+        anchor: 'actor',
+        actors: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: author,
+            },
+          },
+        ],
+        subjects: subjectDids.slice(0, 3).map((did) => ({
+          ref: {
+            $type: 'org.hypercerts.view.defs#accountRef',
+            did,
+          },
+        })),
+        from: '2026-07-21T10:03:00.000000Z',
+        sortAt: '2026-07-21T10:05:00.000000Z',
+      },
+    ])
+    if (pageOne.cursor === undefined)
+      throw new Error('Expected page one cursor')
+    expect(decodeViewCursor(pageOne.cursor)).toEqual({
+      version: 1,
+      feedId: CERTIFIED_NETWORK_FEED_ID,
+      value: {
+        value: '2026-07-21T10:03:00.000000Z',
+        uri: awardUris[2],
+      },
+    })
+    expect(new Set(pageOne.actors.map((actor) => actor.did))).toEqual(
+      new Set([author, ...subjectDids.slice(0, 3)]),
+    )
+
+    const pageTwo = await hydratedService.getFeed(
+      resolveRequest(
+        certifiedRequest(viewer, { cursor: pageOne.cursor }),
+        limitedRegistry,
+      ),
+    )
+    expect(feedOutput.schema.parse(pageTwo)).toEqual(pageTwo)
+    expect(groupViews(pageTwo.feed)).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'endorsement',
+        count: 2,
+        anchor: 'actor',
+        actors: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: author,
+            },
+          },
+        ],
+        subjects: subjectDids.slice(3, 5).map((did) => ({
+          ref: {
+            $type: 'org.hypercerts.view.defs#accountRef',
+            did,
+          },
+        })),
+        from: '2026-07-21T10:01:00.000000Z',
+        sortAt: '2026-07-21T10:02:00.000000Z',
+      },
+    ])
+    expect(pageTwo.cursor).toBeUndefined()
+    expect(
+      [...groupViews(pageOne.feed), ...groupViews(pageTwo.feed)].reduce(
+        (count, group) => count + group.count,
+        0,
+      ),
+    ).toBe(5)
+  })
+
+  it('groups following-activity project follows by shared subject hour with capped varying actors', async () => {
+    const viewer = did()
+    const projectAuthor = did()
+    const projectUri = await seed(
+      projectAuthor,
+      'org.hypercerts.collection',
+      { type: 'project', title: 'Project collection', items: [] },
+      { key: 'project', createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const viewerFollow = await seed(
+      viewer,
+      'app.certified.graph.entityFollow',
+      {
+        subject: {
+          $type: 'app.certified.defs#recordSubject',
+          uri: projectUri,
+        },
+      },
+      { key: 'viewer-follow', createdAt: '2026-07-21T08:00:00Z' },
+    )
+    const strangers = Array.from({ length: 12 }, () => did())
+    for (let index = 0; index < strangers.length; index += 1) {
+      const actor = strangers[index]
+      if (actor === undefined) throw new Error('Missing stranger DID')
+      await seed(
+        actor,
+        'app.certified.graph.entityFollow',
+        {
+          subject: {
+            $type: 'app.certified.defs#recordSubject',
+            uri: projectUri,
+          },
+        },
+        {
+          key: `follow-${String(index)}`,
+          createdAt: `2026-07-21T10:${String(59 - index)}:00Z`,
+        },
+      )
+    }
+
+    const pageOne = await hydratedService.getFeed(
+      resolveRequest(followingRequest(viewer, { limit: 1 })),
+    )
+    expect(feedOutput.schema.parse(pageOne)).toEqual(pageOne)
+    expect(groupViews(pageOne.feed)).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'project-follow',
+        count: 12,
+        anchor: 'subject',
+        actors: strangers.slice(0, 10).map((did) => ({
+          ref: {
+            $type: 'org.hypercerts.view.defs#accountRef',
+            did,
+          },
+        })),
+        subjects: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#recordRef',
+              uri: projectUri,
+            },
+          },
+        ],
+        from: '2026-07-21T10:48:00.000000Z',
+        sortAt: '2026-07-21T10:59:00.000000Z',
+      },
+    ])
+    expect(new Set(pageOne.actors.map((actor) => actor.did))).toEqual(
+      new Set(strangers.slice(0, 10)),
+    )
+    expect(pageOne.records).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#recordViewBasic',
+        uri: projectUri,
+        cid,
+        subtype: 'collection',
+        title: 'Project collection',
+      },
+    ])
+    expect(pageOne.cursor).toBeDefined()
+    expect(
+      await skeletonService.getFeedSkeleton(
+        resolveRequest(followingRequest(viewer, { limit: 1 })),
+      ),
+    ).toMatchObject({ feed: pageOne.feed, cursor: pageOne.cursor })
+    if (pageOne.cursor === undefined)
+      throw new Error('Expected page one cursor')
+
+    const pageTwo = await hydratedService.getFeed(
+      resolveRequest(
+        followingRequest(viewer, { limit: 1, cursor: pageOne.cursor }),
+      ),
+    )
+    expect(feedOutput.schema.parse(pageTwo)).toEqual(pageTwo)
+    expect(groupViews(pageTwo.feed)).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'project-follow',
+        count: 1,
+        anchor: 'subject',
+        actors: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: viewer,
+            },
+          },
+        ],
+        subjects: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#recordRef',
+              uri: projectUri,
+            },
+          },
+        ],
+        from: '2026-07-21T08:00:00.000000Z',
+        sortAt: '2026-07-21T08:00:00.000000Z',
+      },
+    ])
+    expect(pageTwo.cursor).toBeUndefined()
+    expect(pageOne.actors.map((actor) => actor.did)).not.toContain(viewer)
+    expect(pageTwo.actors.map((actor) => actor.did)).toEqual([viewer])
+    expect(viewerFollow).toBeTruthy()
+  })
+
+  it('groups following-activity account follows by shared subject hour with capped varying actors', async () => {
+    const viewer = did()
+    const targetDid = did()
+    await seed(
+      viewer,
+      'app.certified.graph.follow',
+      { subject: targetDid },
+      { key: 'viewer-follow', createdAt: '2026-07-21T08:00:00Z' },
+    )
+    const strangers = Array.from({ length: 12 }, () => did())
+    for (let index = 0; index < strangers.length; index += 1) {
+      const actor = strangers[index]
+      if (actor === undefined) throw new Error('Missing stranger DID')
+      await seed(
+        actor,
+        'app.certified.graph.follow',
+        { subject: targetDid },
+        {
+          key: `follow-${String(index)}`,
+          createdAt: `2026-07-21T10:${String(59 - index)}:00Z`,
+        },
+      )
+    }
+
+    const resolved = resolveRequest(
+      followingRequest(viewer, {
+        params: {
+          $type: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+          kinds: ['account-follow'],
+        },
+      }),
+    )
+    const skeleton = await skeletonService.getFeedSkeleton(resolved)
+    const output = await hydratedService.getFeed(resolved)
+
+    expect(skeletonOutput.schema.parse(skeleton)).toEqual(skeleton)
+    expect(feedOutput.schema.parse(output)).toEqual(output)
+    expect(output.feed).toEqual(skeleton.feed)
+    expect(groupViews(output.feed)).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'account-follow',
+        count: 12,
+        anchor: 'subject',
+        actors: strangers.slice(0, 10).map((did) => ({
+          ref: {
+            $type: 'org.hypercerts.view.defs#accountRef',
+            did,
+          },
+        })),
+        subjects: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: targetDid,
+            },
+          },
+        ],
+        from: '2026-07-21T10:48:00.000000Z',
+        sortAt: '2026-07-21T10:59:00.000000Z',
+      },
+      {
+        $type: 'org.hypercerts.view.defs#groupView',
+        kind: 'account-follow',
+        count: 1,
+        anchor: 'subject',
+        actors: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: viewer,
+            },
+          },
+        ],
+        subjects: [
+          {
+            ref: {
+              $type: 'org.hypercerts.view.defs#accountRef',
+              did: targetDid,
+            },
+          },
+        ],
+        from: '2026-07-21T08:00:00.000000Z',
+        sortAt: '2026-07-21T08:00:00.000000Z',
+      },
+    ])
+    expect(output.records).toEqual([])
+    const actorDids = new Set(output.actors.map((actor) => actor.did))
+    for (const did of [targetDid, viewer, ...strangers.slice(0, 10)]) {
+      expect(actorDids).toContain(did)
+    }
+    expect(actorDids).not.toContain(strangers[10])
+    expect(actorDids).not.toContain(strangers[11])
+    expect(output.actors).toHaveLength(12)
   })
 })
