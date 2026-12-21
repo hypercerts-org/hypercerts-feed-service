@@ -112,6 +112,20 @@ export interface ViewCollectionView {
   readonly itemCount?: number
 }
 
+/** Feed-owned engagement view type emitted for maearth.following records. */
+export const ENGAGEMENT_VIEW_TYPE =
+  'org.hypercerts.view.maearth#engagementView' as const
+
+/** Feed-specific engagement counts for one MaEarth feed record. */
+export interface ViewEngagementView {
+  readonly $type: typeof ENGAGEMENT_VIEW_TYPE
+  readonly uri: string
+  readonly cid?: string
+  readonly likeCount?: number
+  readonly repostCount?: number
+  readonly replyCount?: number
+}
+
 /** Typed display view of one update attachment record. */
 export interface ViewUpdateView {
   readonly $type: 'org.hypercerts.view.defs#updateView'
@@ -125,7 +139,11 @@ export interface ViewUpdateView {
 }
 
 export type ViewRecordView =
-  ViewRecordBasic | ViewActivityView | ViewCollectionView | ViewUpdateView
+  | ViewRecordBasic
+  | ViewActivityView
+  | ViewCollectionView
+  | ViewUpdateView
+  | ViewEngagementView
 
 /** Response body of org.hypercerts.view.getFeedSkeleton. */
 export interface ViewSkeletonOutput {

@@ -16,6 +16,10 @@ import { $output as skeletonOutput } from '../src/lexicons/org/hypercerts/view/g
 import { $output as feedOutput } from '../src/lexicons/org/hypercerts/view/getFeed.js'
 import { Metrics } from '../src/metrics.js'
 import type { ViewActorReader } from '../src/views/actor-reader.js'
+import type {
+  ViewEngagementCounts,
+  ViewEngagementReader,
+} from '../src/views/engagement-reader.js'
 import type { ViewRecordReader } from '../src/views/record-reader.js'
 import { ViewFeedRegistry } from '../src/views/registry.js'
 import {
@@ -27,12 +31,19 @@ import {
   ViewHydratedFeedService,
 } from '../src/views/service.js'
 import type { ViewFeedConfig } from '../src/views/types.js'
+import { ENGAGEMENT_VIEW_TYPE } from '../src/views/view-types.js'
 import {
   CERTIFIED_NETWORK_FEED_ID,
   CERTIFIED_NETWORK_PARAMS_TYPE,
   createCertifiedNetworkFeed,
   type CertifiedNetworkViewQueryRow,
 } from '../views/certified-network/config.js'
+import {
+  MAEARTH_FOLLOWING_FEED_ID,
+  MAEARTH_FOLLOWING_PARAMS_TYPE,
+  createMaearthFollowingFeed,
+  type MaearthFollowingViewQueryRow,
+} from '../views/maearth-following/config.js'
 
 const viewerDid = 'did:plc:ar7c4by46qjdydhdevvrndac'
 const actorDid = 'did:plc:ewvi7nxzyoun6zhxrhs64oiz'
@@ -150,6 +161,7 @@ const buildViewApp = (
     readonly feed?: ViewFeedConfig
     readonly actors?: ViewActorReader
     readonly records?: ViewRecordReader
+    readonly engagement?: ViewEngagementReader
     readonly metrics?: Metrics
   } = {},
 ) => {
@@ -164,7 +176,7 @@ const buildViewApp = (
   const views: AppViewServices = {
     registry,
     skeleton: new ViewFeedSkeletonService(),
-    hydrated: new ViewHydratedFeedService(actors, records),
+    hydrated: new ViewHydratedFeedService(actors, records, options.engagement),
   }
   const app = createApp(
     compatibleDatabase,
@@ -383,6 +395,101 @@ describe('view HTTP routes', () => {
       ],
     })
     expect('cursor' in rawBody).toBe(false)
+  })
+
+  it('serves MaEarth engagementView records over HTTP with one combined hydration batch', async () => {
+    const selectionCalls: (readonly unknown[])[] = []
+    const feed = createMaearthFollowingFeed({
+      database: {
+        query: (_text: string, values: readonly unknown[] = []) => {
+          selectionCalls.push(values)
+          return Promise.resolve({
+            rows: [
+              {
+                uri,
+                cid,
+                actor_did: actorDid,
+                kind: 'update',
+                sort_value: sortValue,
+                created_at: createdAt,
+                reposted_post_uri: null,
+                repost_subject_cid: null,
+                followed_project_uri: null,
+                followed_did: null,
+                context_uri: null,
+              } satisfies MaearthFollowingViewQueryRow,
+            ],
+          })
+        },
+      },
+    })
+    const actors = fakeActors()
+    const records = fakeRecords()
+    const engagementCalls: (readonly string[])[] = []
+    const engagement: ViewEngagementReader = {
+      getByUris: (uris) => {
+        engagementCalls.push(uris)
+        const counts = new Map<string, ViewEngagementCounts>()
+        for (const recordUri of uris) {
+          counts.set(recordUri, {
+            likeCount: 2,
+            repostCount: 0,
+            replyCount: 1,
+          })
+        }
+        return Promise.resolve({
+          records: new Map(),
+          engagement: counts,
+        })
+      },
+    }
+    const { app } = buildViewApp({
+      feed,
+      actors,
+      records,
+      engagement,
+    })
+
+    const response = await app.fetch(
+      post(
+        hydratedPath,
+        JSON.stringify({
+          feedId: MAEARTH_FOLLOWING_FEED_ID,
+          viewerDid,
+          params: {
+            $type: MAEARTH_FOLLOWING_PARAMS_TYPE,
+            kinds: ['update'],
+          },
+        }),
+      ),
+    )
+    const rawBody: unknown = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(selectionCalls).toHaveLength(1)
+    expect(actors.calls).toEqual([[actorDid]])
+    expect(engagementCalls).toEqual([[uri]])
+    expect(records.calls).toEqual([])
+    expect(() => feedOutput.schema.parse(rawBody)).not.toThrow()
+    expect(rawBody).toMatchObject({
+      feed: [
+        {
+          $type: 'org.hypercerts.view.defs#itemView',
+          uri,
+          kind: 'update',
+        },
+      ],
+      records: [
+        {
+          $type: ENGAGEMENT_VIEW_TYPE,
+          uri,
+          cid,
+          likeCount: 2,
+          repostCount: 0,
+          replyCount: 1,
+        },
+      ],
+    })
   })
 
   it('serves identical grouped rows over HTTP and hydrates only capped group refs', async () => {

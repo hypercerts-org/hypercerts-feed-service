@@ -1,5 +1,9 @@
 import { buildActorViewBasic } from './actor-views.js'
 import type { ViewActorContext, ViewActorReader } from './actor-reader.js'
+import type {
+  ViewEngagementCounts,
+  ViewEngagementReader,
+} from './engagement-reader.js'
 import { buildItemView } from './item-view.js'
 import type { ViewRecordContext, ViewRecordReader } from './record-reader.js'
 import { buildRecordView } from './record-views.js'
@@ -10,12 +14,13 @@ import type {
   ViewFeedGroupEntry,
   ViewPartyRef,
 } from './types.js'
-import type {
-  ViewFeedOutputRow,
-  ViewGetFeedOutput,
-  ViewGroupMember,
-  ViewGroupView,
-  ViewSkeletonOutput,
+import {
+  ENGAGEMENT_VIEW_TYPE,
+  type ViewFeedOutputRow,
+  type ViewGetFeedOutput,
+  type ViewGroupMember,
+  type ViewGroupView,
+  type ViewSkeletonOutput,
 } from './view-types.js'
 
 export interface ViewFeedSkeletonReader {
@@ -119,11 +124,14 @@ export class ViewFeedSkeletonService implements ViewFeedSkeletonReader {
  * Coordinates one selection page and at most two bounded hydration batches.
  * Empty pages skip both readers; requested identities are deduplicated before querying.
  * Group rows contribute only refs present in their emitted capped arrays.
+ * Feeds that configure a custom engagement view read records and engagement
+ * counts in one combined batch when an engagement reader is available.
  */
 export class ViewHydratedFeedService implements ViewFeedReader {
   constructor(
     private readonly actors: ViewActorReader,
     private readonly records: ViewRecordReader,
+    private readonly engagement?: ViewEngagementReader,
   ) {}
 
   async getFeed(resolved: ResolvedViewFeedRequest): Promise<ViewGetFeedOutput> {
@@ -140,10 +148,25 @@ export class ViewHydratedFeedService implements ViewFeedReader {
       actorDids.length === 0
         ? new Map<string, ViewActorContext>()
         : await this.actors.getByDids(actorDids)
-    const recordContexts =
-      recordRequests.uris.length === 0
-        ? new Map<string, ViewRecordContext>()
-        : await this.records.getByUris(recordRequests.uris)
+    const usesEngagement =
+      resolved.feed.recordViews.custom.includes(ENGAGEMENT_VIEW_TYPE)
+    let recordContexts: ReadonlyMap<string, ViewRecordContext> = new Map()
+    let engagement: ReadonlyMap<string, ViewEngagementCounts> | undefined
+    if (recordRequests.uris.length > 0) {
+      if (usesEngagement && this.engagement !== undefined) {
+        try {
+          const batch = await this.engagement.getByUris(recordRequests.uris)
+          recordContexts = batch.records
+          engagement = batch.engagement
+        } catch {
+          // The combined record/count batch is unavailable: keep the page and
+          // fall back to shared record views without engagement counts.
+          engagement = undefined
+        }
+      } else {
+        recordContexts = await this.records.getByUris(recordRequests.uris)
+      }
+    }
 
     const actors = actorDids.map((did) =>
       buildActorViewBasic(did, actorContexts.get(did)),
@@ -154,6 +177,7 @@ export class ViewHydratedFeedService implements ViewFeedReader {
         recordContexts.get(uri),
         recordRequests.fallbacks.get(uri),
         resolved.feed.recordViews,
+        engagement?.get(uri),
       ),
     )
 

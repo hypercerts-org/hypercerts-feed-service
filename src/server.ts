@@ -21,6 +21,7 @@ import {
 } from './metrics-server.js'
 import { Metrics } from './metrics.js'
 import { PostgresViewActorReader } from './views/actor-reader.js'
+import { PostgresViewEngagementReader } from './views/engagement-reader.js'
 import { PostgresViewRecordReader } from './views/record-reader.js'
 import { createRegisteredViewRegistry } from './views/registered.js'
 import {
@@ -58,8 +59,13 @@ const viewRegistry = createRegisteredViewRegistry(database, {
 })
 const viewActors = new PostgresViewActorReader(database)
 const viewRecords = new PostgresViewRecordReader(database)
+const viewEngagement = new PostgresViewEngagementReader(database)
 const viewSkeleton = new ViewFeedSkeletonService()
-const viewHydrated = new ViewHydratedFeedService(viewActors, viewRecords)
+const viewHydrated = new ViewHydratedFeedService(
+  viewActors,
+  viewRecords,
+  viewEngagement,
+)
 const auth = createConfiguredServiceAuth(config)
 const app = createApp(
   database,

@@ -19,6 +19,7 @@ import {
   defineSqlViewFeed,
   type ViewSqlRuntime,
 } from '../../src/views/sql-feed.js'
+import { ENGAGEMENT_VIEW_TYPE } from '../../src/views/view-types.js'
 import type {
   NormalizedViewParams,
   ViewFeedConfig,
@@ -161,7 +162,7 @@ export const MAEARTH_FOLLOWING_GROUPING: ViewGroupingConfig = {
 
 const RECORD_VIEWS: ViewRecordViewsConfig = {
   shared: ['recordViewBasic', 'updateView'],
-  custom: ['org.hypercerts.view.maearth#engagementView'],
+  custom: [ENGAGEMENT_VIEW_TYPE],
 }
 
 /**

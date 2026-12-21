@@ -1,22 +1,25 @@
 import { graphemeLen, utf8Len } from '@atproto/lex'
 
 import { toProtocolBlobRef } from '../hydration/validation.js'
+import type { ViewEngagementCounts } from './engagement-reader.js'
 import type { ViewRecordContext } from './record-reader.js'
 import { validAtUri, validCid, validDatetime, validUri } from './refs.js'
 import type { ViewRecordViewsConfig } from './types.js'
-import type {
-  ViewActivityView,
-  ViewActorImage,
-  ViewCollectionImage,
-  ViewCollectionView,
-  ViewRecordBasic,
-  ViewRecordSubtype,
-  ViewRecordView,
-  ViewSmallBlob,
-  ViewSmallImage,
-  ViewUpdateImage,
-  ViewUpdateView,
-  ViewUriImage,
+import {
+  ENGAGEMENT_VIEW_TYPE,
+  type ViewActivityView,
+  type ViewActorImage,
+  type ViewCollectionImage,
+  type ViewCollectionView,
+  type ViewEngagementView,
+  type ViewRecordBasic,
+  type ViewRecordSubtype,
+  type ViewRecordView,
+  type ViewSmallBlob,
+  type ViewSmallImage,
+  type ViewUpdateImage,
+  type ViewUpdateView,
+  type ViewUriImage,
 } from './view-types.js'
 
 const MAX_TITLE_BYTES = 800
@@ -376,16 +379,49 @@ const buildUpdateView = (
   }
 }
 
+const validCount = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined
+
+const buildEngagementView = (
+  uri: string,
+  context: ViewRecordContext | undefined,
+  fallbackCid: string | undefined,
+  counts: ViewEngagementCounts,
+): ViewEngagementView => {
+  const cid = validCid(context?.cid) ?? validCid(fallbackCid)
+  const likeCount = validCount(counts.likeCount)
+  const repostCount = validCount(counts.repostCount)
+  const replyCount = validCount(counts.replyCount)
+  return {
+    $type: ENGAGEMENT_VIEW_TYPE,
+    uri,
+    ...(cid === undefined ? {} : { cid }),
+    ...(likeCount === undefined ? {} : { likeCount }),
+    ...(repostCount === undefined ? {} : { repostCount }),
+    ...(replyCount === undefined ? {} : { replyCount }),
+  }
+}
+
 /**
- * Builds the typed record view configured for a feed, or falls back to
- * recordViewBasic when the record cannot satisfy the typed view contract.
+ * Builds the typed record view configured for a feed, preferring a feed-owned
+ * engagement view when counts are available, and otherwise falling back to the
+ * configured shared typed view or recordViewBasic.
  */
 export const buildRecordView = (
   uri: string,
   context: ViewRecordContext | undefined,
   fallbackCid: string | undefined,
   recordViews: ViewRecordViewsConfig,
+  engagement?: ViewEngagementCounts,
 ): ViewRecordView => {
+  if (
+    engagement !== undefined &&
+    recordViews.custom.includes(ENGAGEMENT_VIEW_TYPE)
+  ) {
+    return buildEngagementView(uri, context, fallbackCid, engagement)
+  }
   if (context !== undefined && isObject(context.record)) {
     const record = context.record
     if (
