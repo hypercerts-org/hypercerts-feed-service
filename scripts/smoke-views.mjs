@@ -33,7 +33,21 @@ const strangerActors = Array.from(
   (_, index) => `did:web:smoke-stranger-${suffix}-${String(index)}.example`,
 )
 const targetDid = `did:web:smoke-target-${suffix}.example`
-
+const scanViewer = `did:web:smoke-scan-viewer-${suffix}.example`
+const scanAuthor = `did:web:smoke-scan-author-${suffix}.example`
+const SCAN_HOUR_11_COUNT = 2100
+const scanHour12Subject = `did:web:smoke-scan-hour12-${suffix}.example`
+const scanSubjects = Array.from(
+  { length: SCAN_HOUR_11_COUNT },
+  (_, index) => `did:web:smoke-scan-subject-${suffix}-${String(index)}.example`,
+)
+const scanAwardRkey = (index) =>
+  `scan-award-${suffix}-${String(index).padStart(4, '0')}`
+const scanAwardUri = (index) =>
+  `at://${scanAuthor}/app.certified.badge.award/${scanAwardRkey(index)}`
+const scanHour11CreatedAt = (index) =>
+  new Date(Date.UTC(2024, 6, 21, 11, 59, 59, 999) - index).toISOString()
+const scanSortAt = (index) => scanHour11CreatedAt(index).replace(/Z$/, '000Z')
 const accountRef = (did) => ({
   $type: 'org.hypercerts.view.defs#accountRef',
   did,
@@ -101,6 +115,48 @@ const seedRecord = async (
   )
   seededUris.push(uri)
   return uri
+}
+
+const seedRecordBatch = async (pool, seededUris, entries) => {
+  const chunkSize = 500
+  for (let offset = 0; offset < entries.length; offset += chunkSize) {
+    const chunk = entries.slice(offset, offset + chunkSize)
+    const uris = []
+    const dids = []
+    const collections = []
+    const rkeys = []
+    const records = []
+    const cids = []
+    const indexedAt = []
+    const createdAt = []
+    for (const entry of chunk) {
+      uris.push(`at://${entry.actor}/${entry.collection}/${entry.rkey}`)
+      dids.push(entry.actor)
+      collections.push(entry.collection)
+      rkeys.push(entry.rkey)
+      records.push(
+        JSON.stringify({
+          $type: entry.collection,
+          createdAt: entry.createdAt,
+          ...entry.body,
+        }),
+      )
+      cids.push(cid)
+      indexedAt.push(entry.createdAt)
+      createdAt.push('2024-07-21 10:00:00+00')
+    }
+    await pool.query(
+      `INSERT INTO happyview_records (
+         uri, did, collection, rkey, record, cid, indexed_at, created_at
+       )
+       SELECT * FROM UNNEST(
+         $1::text[], $2::text[], $3::text[], $4::text[], $5::text[],
+         $6::text[], $7::text[], $8::text[]
+       )`,
+      [uris, dids, collections, rkeys, records, cids, indexedAt, createdAt],
+    )
+    seededUris.push(...uris)
+  }
 }
 
 
@@ -323,6 +379,57 @@ const seedDatabase = async (pool) => {
     { subject: targetDid },
     '2024-07-21T07:00:00Z',
   )
+  await seedRecord(
+    pool,
+    seededUris,
+    scanViewer,
+    'app.certified.graph.follow',
+    `scan-viewer-follow-${suffix}`,
+    { subject: scanAuthor },
+    '2024-07-21T00:00:00Z',
+  )
+  const scanDefinition = await seedRecord(
+    pool,
+    seededUris,
+    scanAuthor,
+    'app.certified.badge.definition',
+    `scan-definition-${suffix}`,
+    { badgeType: 'endorsement' },
+    '2024-07-21T00:00:00Z',
+  )
+  await seedRecord(
+    pool,
+    seededUris,
+    scanAuthor,
+    'app.certified.badge.award',
+    `scan-hour12-${suffix}`,
+    {
+      badge: { uri: scanDefinition, cid },
+      subject: {
+        $type: 'app.certified.defs#did',
+        did: scanHour12Subject,
+      },
+    },
+    '2024-07-21T12:00:00Z',
+  )
+  await seedRecordBatch(
+    pool,
+    seededUris,
+    Array.from({ length: SCAN_HOUR_11_COUNT }, (_, index) => ({
+      actor: scanAuthor,
+      collection: 'app.certified.badge.award',
+      rkey: scanAwardRkey(index),
+      body: {
+        badge: { uri: scanDefinition, cid },
+        subject: {
+          $type: 'app.certified.defs#did',
+          did: scanSubjects[index],
+        },
+      },
+      createdAt: scanHour11CreatedAt(index),
+    })),
+  )
+
   return { activity, collection, update, seededUris }
 }
 
@@ -748,7 +855,7 @@ const assertHydratedFeedPage2 = async (
   )
   assert(feedPage2.status === 200, 'hydrated page 2 must return 200')
   validateBody(feedSchema, 'getFeed page 2', feedPage2.body)
-  assertCertifiedHydratedPage2(feedPage2.body, skeletonPage2.body, seeded)
+  assertCertifiedHydratedPage2(feedPage2.body, skeletonPage2.body)
   return feedPage2
 }
 
@@ -1073,6 +1180,173 @@ const assertFollowingAccountFollow = async (
   )
 }
 
+const scanFeedTotal = (feed) =>
+  feed.reduce((sum, row) => sum + row.count, 0)
+
+const assertScanHour12Group = (group) => {
+  assert(
+    group.$type === 'org.hypercerts.view.defs#groupView' &&
+      group.kind === 'endorsement' &&
+      group.anchor === 'actor' &&
+      group.count === 1 &&
+      sameMembers(group.actors, [{ ref: accountRef(scanAuthor) }]) &&
+      sameMembers(group.subjects, [
+        { ref: accountRef(scanHour12Subject) },
+      ]) &&
+      group.from === '2024-07-21T12:00:00.000000Z' &&
+      group.sortAt === '2024-07-21T12:00:00.000000Z',
+    'scan-cap page 1 must start with the complete hour-12 group',
+  )
+}
+
+const assertScanHour11Group = (
+  group,
+  newestIndex,
+  oldestIndex,
+  count,
+  message,
+) => {
+  assert(
+    group.$type === 'org.hypercerts.view.defs#groupView' &&
+      group.kind === 'endorsement' &&
+      group.anchor === 'actor' &&
+      group.count === count &&
+      sameMembers(group.actors, [{ ref: accountRef(scanAuthor) }]) &&
+      sameMembers(
+        group.subjects.map((member) => member.ref),
+        scanSubjects.slice(newestIndex, newestIndex + 10).map(accountRef),
+      ) &&
+      group.sortAt === scanSortAt(newestIndex) &&
+      group.from === scanSortAt(oldestIndex),
+    message,
+  )
+}
+
+const assertScanPage1 = (body) => {
+  assert(
+    Array.isArray(body.feed) && body.feed.length === 10,
+    'scan-cap page 1 must return the hour-12 group plus nine complete hour-11 groups',
+  )
+  const [scanHour12Group, ...scanPage1Hour11Groups] = body.feed
+  assertScanHour12Group(scanHour12Group)
+  assert(
+    scanPage1Hour11Groups.length === 9,
+    'scan-cap page 1 must contain nine complete hour-11 groups',
+  )
+  for (const [groupIndex, group] of scanPage1Hour11Groups.entries()) {
+    const newestIndex = groupIndex * 200
+    const oldestIndex = newestIndex + 199
+    assertScanHour11Group(
+      group,
+      newestIndex,
+      oldestIndex,
+      200,
+      `scan-cap page 1 group ${String(groupIndex + 1)} must cover hour-11 rows ${String(newestIndex)} through ${String(oldestIndex)}`,
+    )
+  }
+}
+
+const assertScanPage1Cursor = (body) => {
+  assert(
+    typeof body.cursor === 'string',
+    'scan-cap page 1 must return a cursor on the last complete underlying row',
+  )
+  const cursor = JSON.parse(
+    Buffer.from(body.cursor, 'base64url').toString('utf8'),
+  )
+  const lastCompleteIndex = 9 * 200 - 1
+  assert(
+    cursor.version === 1 &&
+      cursor.feedId === 'certified-network' &&
+      cursor.value?.value === scanSortAt(lastCompleteIndex) &&
+      cursor.value?.uri === scanAwardUri(lastCompleteIndex),
+    'scan-cap page 1 cursor must sit on the last row of the ninth complete hour-11 group',
+  )
+}
+
+const assertScanPage2 = (body) => {
+  assert(
+    Array.isArray(body.feed) && body.feed.length === 2,
+    'scan-cap page 2 must return the remaining complete hour-11 groups',
+  )
+  const [scanPage2FirstGroup, scanPage2LastGroup] = body.feed
+  assertScanHour11Group(
+    scanPage2FirstGroup,
+    1800,
+    1999,
+    200,
+    'scan-cap page 2 first group must resume the dropped hour-11 run without splitting it',
+  )
+  assert(
+    scanPage2LastGroup.$type === 'org.hypercerts.view.defs#groupView' &&
+      scanPage2LastGroup.kind === 'endorsement' &&
+      scanPage2LastGroup.anchor === 'actor' &&
+      scanPage2LastGroup.count === 100 &&
+      sameMembers(scanPage2LastGroup.actors, [
+        { ref: accountRef(scanAuthor) },
+      ]) &&
+      sameMembers(
+        scanPage2LastGroup.subjects.map((member) => member.ref),
+        scanSubjects.slice(2000, 2010).map(accountRef),
+      ) &&
+      scanPage2LastGroup.sortAt === scanSortAt(2000) &&
+      scanPage2LastGroup.from === scanSortAt(2099) &&
+      body.cursor === undefined,
+    'scan-cap page 2 tail must close the remaining 100 hour-11 rows and finish the stream',
+  )
+}
+
+const assertScanCapFallback = async (
+  baseUrl,
+  skeletonSchema,
+  certifiedParams,
+) => {
+  const scanCapRequest = {
+    feedId: 'certified-network',
+    viewerDid: scanViewer,
+    params: certifiedParams,
+  }
+  const scanPage1 = await callHttp(
+    baseUrl,
+    'getFeedSkeleton certified scan-cap fallback page 1',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    scanCapRequest,
+  )
+  assert(scanPage1.status === 200, 'scan-cap page 1 must return 200')
+  validateBody(
+    skeletonSchema,
+    'getFeedSkeleton scan-cap page 1',
+    scanPage1.body,
+  )
+  assertScanPage1(scanPage1.body)
+  const scanPage1Total = scanFeedTotal(scanPage1.body.feed)
+  assert(
+    scanPage1Total === 1801,
+    'scan-cap page 1 must drop the incomplete 199-item trailing group from its counts',
+  )
+  assertScanPage1Cursor(scanPage1.body)
+  const scanPage2 = await callHttp(
+    baseUrl,
+    'getFeedSkeleton certified scan-cap fallback page 2',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    { ...scanCapRequest, cursor: scanPage1.body.cursor },
+  )
+  assert(scanPage2.status === 200, 'scan-cap page 2 must return 200')
+  validateBody(
+    skeletonSchema,
+    'getFeedSkeleton scan-cap page 2',
+    scanPage2.body,
+  )
+  assertScanPage2(scanPage2.body)
+  const scanPage2Total = scanFeedTotal(scanPage2.body.feed)
+  assert(
+    scanPage1Total + scanPage2Total === SCAN_HOUR_11_COUNT + 1,
+    'scan-cap pages must partition every seeded item exactly once with exact group counts',
+  )
+}
+
 const assertErrorResponses = async (
   baseUrl,
   request,
@@ -1266,6 +1540,7 @@ const main = async () => {
       feedSchema,
       skeletonSchema,
     )
+    await assertScanCapFallback(server.baseUrl, skeletonSchema, certifiedParams)
     await assertErrorResponses(
       server.baseUrl,
       skeletonRequest,
