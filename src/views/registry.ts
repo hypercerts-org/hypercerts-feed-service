@@ -30,7 +30,7 @@ export class ViewFeedRegistry {
       }
       const parseParams = feed.parseParams
       if (typeof parseParams !== 'function') {
-        throw new Error(
+        throw new TypeError(
           `View feed registry entry ${JSON.stringify(feed.id)} declares paramsType ${JSON.stringify(feed.paramsType)} without parseParams; configure that feed's params parser and normalizer before registering it.`,
         )
       }
