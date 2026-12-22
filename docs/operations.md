@@ -36,20 +36,11 @@ Use a dedicated login that has only `SELECT` access. The service also sets `defa
 
 Each service replica has its own limited in-process pool. When planning database connections, allow for `replica count × DATABASE_MAX_CONNECTIONS`. Use an external pooler if many replicas share a PostgreSQL server with few available connections.
 
-Example operator setup. Run it while connected to the `happyview` database (for example `psql -d happyview`), since schema and table grants apply to the current database:
-
-```sql
-CREATE ROLE hypercerts_feed_reader LOGIN PASSWORD '<managed-secret>';
-GRANT CONNECT ON DATABASE happyview TO hypercerts_feed_reader;
-GRANT USAGE ON SCHEMA public TO hypercerts_feed_reader;
-GRANT SELECT ON TABLE public.happyview_records, public.happyview_labels
-  TO hypercerts_feed_reader;
-ALTER ROLE hypercerts_feed_reader SET default_transaction_read_only = on;
-```
+Example operator setup. Run it while connected to the `happyview` database (for example `psql -d happyview`), since schema and table grants apply to the current database. [`docs/database-contract.md`](database-contract.md#read-only-access) is the single source for the full runtime table list and grant SQL.
 
 The service has no migrations or feed tables of its own. `/ready` checks that the database can be reached, PostgreSQL 16 can safely validate JSON and timestamp text, and the session is read-only. It does not check HappyView tables, labeler subscription health, label completeness, or ingestion freshness. See [`docs/database-contract.md`](database-contract.md) for the runtime schema contract.
 
-Before cutover, grant the service read-only access to `happyview_records` and `happyview_labels`, confirm that trusted labeler subscriptions are configured, and verify the record collections needed by this service are being stored. A present label row proves only that HappyView currently projects that label; it does not prove that every label was ingested.
+Before cutover, grant the service read-only access to all runtime tables listed in [`docs/database-contract.md`](database-contract.md) (`happyview_records`, `happyview_labels`, and `happyview_record_refs`), confirm that trusted labeler subscriptions are configured, and verify the record collections needed by this service are being stored. A present label row proves only that HappyView currently projects that label; it does not prove that every label was ingested.
 
 ## Deployment
 

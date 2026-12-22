@@ -32,7 +32,10 @@ issues=$(psql "$TEST_DATABASE_URL" \
         ('happyview_labels', 'uri', 'text'),
         ('happyview_labels', 'val', 'text'),
         ('happyview_labels', 'cts', 'text'),
-        ('happyview_labels', 'exp', 'text')
+        ('happyview_labels', 'exp', 'text'),
+        ('happyview_record_refs', 'source_uri', 'text'),
+        ('happyview_record_refs', 'target_uri', 'text'),
+        ('happyview_record_refs', 'collection', 'text')
     ),
     column_issues AS (
       SELECT format(
@@ -50,6 +53,36 @@ issues=$(psql "$TEST_DATABASE_URL" \
       WHERE actual.column_name IS NULL
          OR actual.data_type <> expected.data_type
     ),
+    refs_primary_key AS (
+      SELECT array_agg(
+        kcu.column_name::text ORDER BY kcu.ordinal_position
+      ) AS columns
+      FROM information_schema.table_constraints AS tc
+      JOIN information_schema.key_column_usage AS kcu
+        ON kcu.constraint_name = tc.constraint_name
+       AND kcu.constraint_schema = tc.constraint_schema
+      WHERE tc.table_schema = 'public'
+        AND tc.table_name = 'happyview_record_refs'
+        AND tc.constraint_type = 'PRIMARY KEY'
+    ),
+    refs_primary_key_issue AS (
+      SELECT format(
+        'public.happyview_record_refs primary key expected (source_uri, target_uri), found %s',
+        COALESCE(columns::text, 'missing')
+      ) AS issue
+      FROM refs_primary_key
+      WHERE columns IS DISTINCT FROM ARRAY['source_uri', 'target_uri']
+    ),
+    refs_index_issue AS (
+      SELECT 'public.happyview_record_refs index on (target_uri, collection) is missing' AS issue
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM pg_indexes
+        WHERE schemaname = 'public'
+          AND tablename = 'happyview_record_refs'
+          AND indexdef ~ '\(target_uri, collection\)'
+      )
+    ),
     version_issue AS (
       SELECT 'PostgreSQL 16 or newer is required' AS issue
       WHERE current_setting('server_version_num')::integer < 160000
@@ -57,6 +90,10 @@ issues=$(psql "$TEST_DATABASE_URL" \
     SELECT string_agg(issue, E'\n' ORDER BY issue)
     FROM (
       SELECT issue FROM column_issues
+      UNION ALL
+      SELECT issue FROM refs_primary_key_issue
+      UNION ALL
+      SELECT issue FROM refs_index_issue
       UNION ALL
       SELECT issue FROM version_issue
     ) AS issues;

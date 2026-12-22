@@ -4,7 +4,10 @@ import { jsonToLex, type $Typed, type JsonObject } from '@atproto/lex'
 import { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import type { GroupView } from '../src/lexicons/org/hypercerts/view/defs.js'
+import {
+  engagementView,
+  type GroupView,
+} from '../src/lexicons/org/hypercerts/view/defs.js'
 import { $output as feedOutput } from '../src/lexicons/org/hypercerts/view/getFeed.js'
 import { $output as skeletonOutput } from '../src/lexicons/org/hypercerts/view/getFeedSkeleton.js'
 import {
@@ -113,9 +116,7 @@ const itemViews = (feed: readonly ViewFeedOutputRow[]) =>
       row.$type === 'org.hypercerts.view.defs#itemView',
   )
 
-const groupViews = (
-  feed: readonly ViewFeedOutputRow[],
-): $Typed<GroupView>[] =>
+const groupViews = (feed: readonly ViewFeedOutputRow[]): $Typed<GroupView>[] =>
   feed.filter(
     (row): row is $Typed<GroupView> =>
       row.$type === 'org.hypercerts.view.defs#groupView',
@@ -169,6 +170,17 @@ interface SeedOptions {
   readonly indexedAt?: string | null
   readonly cid?: string
   readonly rawRecord?: string
+}
+
+const seedRef = async (
+  sourceUri: string,
+  targetUri: string,
+  collection: string,
+): Promise<void> => {
+  await pool.query(
+    'INSERT INTO happyview_record_refs (source_uri, target_uri, collection) VALUES ($1,$2,$3)',
+    [sourceUri, targetUri, collection],
+  )
 }
 
 const seed = async (
@@ -342,10 +354,21 @@ beforeAll(async () => {
     cts text NOT NULL,
     exp text
   )`)
+  await pool.query(`CREATE TEMP TABLE happyview_record_refs (
+    source_uri text NOT NULL,
+    target_uri text NOT NULL,
+    collection text NOT NULL,
+    PRIMARY KEY (source_uri, target_uri)
+  )`)
+  await pool.query(
+    'CREATE INDEX happyview_record_refs_target_idx ON happyview_record_refs (target_uri, collection)',
+  )
 })
 
 beforeEach(async () => {
-  await pool.query('TRUNCATE happyview_records, happyview_labels')
+  await pool.query(
+    'TRUNCATE happyview_records, happyview_labels, happyview_record_refs',
+  )
 })
 
 afterAll(async () => {
@@ -594,22 +617,380 @@ describe('view procedures against Postgres', () => {
     const records = new Map(
       output.records.map((record) => [record.uri, record]),
     )
-    expect(records.get(update)).toMatchObject({
-      $type: 'org.hypercerts.view.defs#updateRecordView',
+    expect(records.get(update)).toEqual({
+      $type: engagementView.$type,
       uri: update,
-      title: 'Following update',
-      image: {
-        $type: 'org.hypercerts.defs#uri',
-        uri: 'https://example.com/following.png',
-      },
+      cid,
+      likeCount: 0,
+      repostCount: 0,
+      replyCount: 0,
     })
     expect(records.get(projectUri)).toEqual({
-      $type: 'org.hypercerts.view.defs#recordViewBasic',
+      $type: engagementView.$type,
       uri: projectUri,
       cid,
-      subtype: 'collection',
-      title: 'Project collection',
+      likeCount: 0,
+      repostCount: 0,
+      replyCount: 0,
     })
+  })
+
+  it('emits engagementView counts from happyview_record_refs with exact like, repost, and reply semantics', async () => {
+    const viewer = did()
+    const author = did()
+    const likerA = did()
+    const likerB = did()
+    const likerC = did()
+    const reposterA = did()
+    const commenter = did()
+    const other = did()
+    await seed(
+      viewer,
+      'app.certified.graph.follow',
+      { subject: author },
+      { key: 'follow-author', createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const collection = await seed(
+      author,
+      'org.hypercerts.collection',
+      { type: 'project', title: 'Project collection', items: [] },
+      { key: 'project', createdAt: '2026-07-20T00:00:00Z' },
+    )
+    await seed(
+      viewer,
+      'app.certified.graph.entityFollow',
+      {
+        subject: {
+          $type: 'app.certified.defs#recordSubject',
+          uri: collection,
+        },
+      },
+      { key: 'viewer-project-follow', createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const target = await seed(
+      author,
+      'org.hypercerts.context.attachment',
+      {
+        contentType: 'update',
+        title: 'Engagement target',
+        content: [
+          {
+            $type: 'org.hypercerts.defs#uri',
+            uri: 'https://example.com/target.png',
+          },
+        ],
+      },
+      { key: 'target', createdAt: '2026-07-21T10:00:00Z' },
+    )
+    const missingTarget = `at://${author}/org.hypercerts.context.attachment/missing`
+
+    const likeA1 = await seed(
+      likerA,
+      'app.certified.feed.like',
+      { subject: { uri: target, cid } },
+      { key: 'like-a1' },
+    )
+    await seedRef(likeA1, target, 'app.certified.feed.like')
+    const likeA2 = await seed(
+      likerA,
+      'app.certified.feed.like',
+      { subject: { uri: target, cid } },
+      { key: 'like-a2' },
+    )
+    await seedRef(likeA2, target, 'app.certified.feed.like')
+    const likeB = await seed(
+      likerB,
+      'app.certified.feed.like',
+      { subject: { uri: target, cid } },
+      { key: 'like-b' },
+    )
+    await seedRef(likeB, target, 'app.certified.feed.like')
+    const likeVia = await seed(
+      likerA,
+      'app.certified.feed.like',
+      {
+        subject: { uri: target, cid },
+        via: { uri: collection, cid },
+      },
+      { key: 'like-via' },
+    )
+    await seedRef(likeVia, target, 'app.certified.feed.like')
+    await seedRef(likeVia, collection, 'app.certified.feed.like')
+    const malformedLike = await seed(
+      likerC,
+      'app.certified.feed.like',
+      {},
+      {
+        key: 'like-malformed',
+        rawRecord: '{"$type":"app.certified.feed.like","subject":',
+      },
+    )
+    await seedRef(malformedLike, target, 'app.certified.feed.like')
+
+    const repostA = await seed(
+      reposterA,
+      'app.certified.feed.repost',
+      { subject: { uri: target, cid } },
+      { key: 'repost-a' },
+    )
+    await seedRef(repostA, target, 'app.certified.feed.repost')
+    const repostA2 = await seed(
+      reposterA,
+      'app.certified.feed.repost',
+      { subject: { uri: target, cid } },
+      { key: 'repost-a2' },
+    )
+    await seedRef(repostA2, target, 'app.certified.feed.repost')
+    const repostAuthor = await seed(
+      author,
+      'app.certified.feed.repost',
+      { subject: { uri: target, cid } },
+      { key: 'repost-author', createdAt: '2026-07-21T09:00:00Z' },
+    )
+    await seedRef(repostAuthor, target, 'app.certified.feed.repost')
+    const repostMissing = await seed(
+      author,
+      'app.certified.feed.repost',
+      { subject: { uri: missingTarget, cid } },
+      { key: 'repost-missing', createdAt: '2026-07-21T08:00:00Z' },
+    )
+    await seedRef(repostMissing, missingTarget, 'app.certified.feed.repost')
+
+    const comment1 = await seed(
+      commenter,
+      'org.hypercerts.context.attachment',
+      {
+        contentType: 'comment',
+        subjects: [
+          { uri: target, cid },
+          { uri: target, cid },
+        ],
+      },
+      { key: 'comment-1' },
+    )
+    await seedRef(comment1, target, 'org.hypercerts.context.attachment')
+    const comment2 = await seed(
+      commenter,
+      'org.hypercerts.context.attachment',
+      { contentType: 'comment', subjects: [{ uri: target, cid }] },
+      { key: 'comment-2' },
+    )
+    await seedRef(comment2, target, 'org.hypercerts.context.attachment')
+    const replyToReply = await seed(
+      other,
+      'org.hypercerts.context.attachment',
+      { contentType: 'comment', subjects: [{ uri: comment1, cid }] },
+      { key: 'reply-to-reply' },
+    )
+    await seedRef(replyToReply, comment1, 'org.hypercerts.context.attachment')
+    const nonComment = await seed(
+      other,
+      'org.hypercerts.context.attachment',
+      { contentType: 'update', subjects: [{ uri: target, cid }] },
+      { key: 'non-comment' },
+    )
+    await seedRef(nonComment, target, 'org.hypercerts.context.attachment')
+    const malformedComment = await seed(
+      other,
+      'org.hypercerts.context.attachment',
+      {},
+      { key: 'malformed-comment', rawRecord: '{not-json' },
+    )
+    await seedRef(malformedComment, target, 'org.hypercerts.context.attachment')
+
+    const updateRequest = followingRequest(viewer, {
+      params: {
+        $type: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+        kinds: ['update'],
+      },
+    })
+    const updatePage = await hydratedService.getFeed(
+      resolveRequest(updateRequest),
+    )
+    expect(feedOutput.schema.parse(updatePage)).toEqual(updatePage)
+    expect(itemViewUris(updatePage.feed)).toContain(target)
+    const updateRecords = new Map(
+      updatePage.records.map((record) => [record.uri, record]),
+    )
+    expect(updateRecords.get(target)).toEqual({
+      $type: engagementView.$type,
+      uri: target,
+      cid,
+      likeCount: 2,
+      repostCount: 2,
+      replyCount: 2,
+    })
+    expect(JSON.stringify(updatePage.feed)).not.toContain('likeCount')
+    expect(JSON.stringify(updatePage.feed)).not.toContain('replyCount')
+
+    const repostRequest = followingRequest(viewer, {
+      params: {
+        $type: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+        kinds: ['repost'],
+      },
+    })
+    const repostPage = await hydratedService.getFeed(
+      resolveRequest(repostRequest),
+    )
+    expect(feedOutput.schema.parse(repostPage)).toEqual(repostPage)
+    expect(itemViews(repostPage.feed)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          uri: repostAuthor,
+          kind: 'repost',
+          subject: {
+            $type: 'org.hypercerts.view.defs#recordRef',
+            uri: target,
+            cid,
+          },
+        }),
+        expect.objectContaining({
+          uri: repostMissing,
+          kind: 'repost',
+          subject: {
+            $type: 'org.hypercerts.view.defs#recordRef',
+            uri: missingTarget,
+            cid,
+          },
+        }),
+      ]),
+    )
+    const repostRecords = new Map(
+      repostPage.records.map((record) => [record.uri, record]),
+    )
+    expect(repostRecords.get(target)).toEqual({
+      $type: engagementView.$type,
+      uri: target,
+      cid,
+      likeCount: 2,
+      repostCount: 2,
+      replyCount: 2,
+    })
+    expect(repostRecords.get(repostAuthor)).toEqual({
+      $type: engagementView.$type,
+      uri: repostAuthor,
+      cid,
+      likeCount: 0,
+      repostCount: 0,
+      replyCount: 0,
+    })
+    expect(repostRecords.get(missingTarget)).toEqual({
+      $type: engagementView.$type,
+      uri: missingTarget,
+      cid,
+      likeCount: 0,
+      repostCount: 1,
+      replyCount: 0,
+    })
+    expect(new Set(repostPage.records.map((record) => record.uri)).size).toBe(
+      repostPage.records.length,
+    )
+
+    const projectFollowPage = await hydratedService.getFeed(
+      resolveRequest(
+        followingRequest(viewer, {
+          params: {
+            $type: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+            kinds: ['project-follow'],
+          },
+        }),
+      ),
+    )
+    expect(feedOutput.schema.parse(projectFollowPage)).toEqual(
+      projectFollowPage,
+    )
+    const projectRecords = new Map(
+      projectFollowPage.records.map((record) => [record.uri, record]),
+    )
+    expect(projectRecords.get(collection)).toEqual({
+      $type: engagementView.$type,
+      uri: collection,
+      cid,
+      likeCount: 0,
+      repostCount: 0,
+      replyCount: 0,
+    })
+
+    const likerD = did()
+    const likeD = await seed(
+      likerD,
+      'app.certified.feed.like',
+      { subject: { uri: target, cid } },
+      { key: 'like-d' },
+    )
+    await seedRef(likeD, target, 'app.certified.feed.like')
+    const afterInsert = await hydratedService.getFeed(
+      resolveRequest(updateRequest),
+    )
+    expect(
+      new Map(afterInsert.records.map((record) => [record.uri, record])).get(
+        target,
+      ),
+    ).toMatchObject({ likeCount: 3 })
+    await pool.query(
+      'DELETE FROM happyview_record_refs WHERE source_uri = $1',
+      [likeD],
+    )
+    await pool.query('DELETE FROM happyview_records WHERE uri = $1', [likeD])
+    const afterDelete = await hydratedService.getFeed(
+      resolveRequest(updateRequest),
+    )
+    expect(
+      new Map(afterDelete.records.map((record) => [record.uri, record])).get(
+        target,
+      ),
+    ).toMatchObject({ likeCount: 2 })
+  })
+
+  it('falls back to shared record views when count hydration is unavailable', async () => {
+    const viewer = did()
+    const author = did()
+    await seed(
+      viewer,
+      'app.certified.graph.follow',
+      { subject: author },
+      { key: 'follow-author', createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const update = await seed(
+      author,
+      'org.hypercerts.context.attachment',
+      { contentType: 'update', title: 'Fallback update' },
+      { key: 'fallback-update', createdAt: '2026-07-21T10:00:00Z' },
+    )
+    const failingFeed = {
+      ...followingFeed,
+      hydrateRecords: () =>
+        Promise.reject(new Error('count query unavailable for test')),
+    }
+    const fallbackRegistry = new ViewFeedRegistry([certifiedFeed, failingFeed])
+    const fallbackService = new ViewHydratedFeedService(
+      actorReader,
+      recordReader,
+    )
+    const output = await fallbackService.getFeed(
+      resolveRequest(
+        followingRequest(viewer, {
+          params: {
+            $type: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+            kinds: ['update'],
+          },
+        }),
+        fallbackRegistry,
+      ),
+    )
+
+    expect(feedOutput.schema.parse(output)).toEqual(output)
+    expect(itemViewUris(output.feed)).toEqual([update])
+    expect(output.records).toEqual([
+      {
+        $type: 'org.hypercerts.view.defs#updateRecordView',
+        uri: update,
+        cid,
+        title: 'Fallback update',
+        createdAt: '2026-07-21T10:00:00Z',
+      },
+    ])
+    expect(JSON.stringify(output)).not.toContain('likeCount')
   })
 
   it('skips both hydration readers for an empty selected page', async () => {
@@ -991,11 +1372,12 @@ describe('grouped view rows against Postgres', () => {
     )
     expect(pageOne.records).toEqual([
       {
-        $type: 'org.hypercerts.view.defs#recordViewBasic',
+        $type: engagementView.$type,
         uri: projectUri,
         cid,
-        subtype: 'collection',
-        title: 'Project collection',
+        likeCount: 0,
+        repostCount: 0,
+        replyCount: 0,
       },
     ])
     expect(pageOne.cursor).toBeDefined()
