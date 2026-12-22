@@ -1,9 +1,20 @@
+import type { $Typed, AtUriString, CidString, DidString } from '@atproto/lex'
+
+import {
+  accountRef as accountRefSchema,
+  groupView,
+  itemView,
+  recordRef as recordRefSchema,
+  type GroupMember,
+  type GroupView,
+  type ItemView,
+} from '../lexicons/org/hypercerts/view/defs.js'
 import { buildActorViewBasic } from './actor-views.js'
 import type { ViewActorContext, ViewActorReader } from './actor-reader.js'
 import { buildItemView } from './item-view.js'
 import type { ViewRecordContext, ViewRecordReader } from './record-reader.js'
 import { buildRecordView } from './record-views.js'
-import { validCid } from './refs.js'
+import { validDatetime } from './refs.js'
 import type {
   ResolvedViewFeedRequest,
   ViewCustomRecordViewDefinition,
@@ -14,8 +25,6 @@ import type {
 import type {
   ViewFeedOutputRow,
   ViewGetFeedOutput,
-  ViewGroupMember,
-  ViewGroupView,
   ViewSkeletonOutput,
 } from './view-types.js'
 
@@ -27,38 +36,50 @@ export interface ViewFeedReader {
   getFeed(input: ResolvedViewFeedRequest): Promise<ViewGetFeedOutput>
 }
 
-const groupMembers = (refs: readonly ViewPartyRef[]): ViewGroupMember[] =>
+type ViewRefLike = NonNullable<ItemView['actor']>
+
+const groupMembers = (refs: readonly ViewPartyRef[]): GroupMember[] =>
   refs.map((ref) => ({ ref }))
 
-const buildGroupView = (entry: ViewFeedGroupEntry): ViewGroupView => ({
-  $type: 'org.hypercerts.view.defs#groupView',
-  kind: entry.kind,
-  count: entry.count,
-  anchor: entry.anchor,
-  actors: groupMembers(entry.actors),
-  ...(entry.subjects === undefined || entry.subjects.length === 0
-    ? {}
-    : { subjects: groupMembers(entry.subjects) }),
-  from: entry.from,
-  sortAt: entry.sortAt,
-})
+const invalidGroupRow = (): Error =>
+  new Error(
+    'View feed group row has an invalid sort timestamp; verify the feed SQL row mapping before serving grouped view pages.',
+  )
+
+const buildGroupView = (entry: ViewFeedGroupEntry): $Typed<GroupView> => {
+  const from = validDatetime(entry.from)
+  const sortAt = validDatetime(entry.sortAt)
+  if (from === undefined || sortAt === undefined) throw invalidGroupRow()
+  return {
+    $type: groupView.$type,
+    kind: entry.kind,
+    count: entry.count,
+    anchor: entry.anchor,
+    actors: groupMembers(entry.actors),
+    ...(entry.subjects === undefined || entry.subjects.length === 0
+      ? {}
+      : { subjects: groupMembers(entry.subjects) }),
+    from,
+    sortAt,
+  }
+}
 
 const buildFeedEntry = (entry: ViewFeedEntry): ViewFeedOutputRow =>
   entry.type === 'item' ? buildItemView(entry.row) : buildGroupView(entry)
 
 const addPartyRef = (
-  ref: ViewPartyRef | undefined,
-  actorDids: Set<string>,
+  ref: ViewRefLike | undefined,
+  actorDids: Set<DidString>,
 ): void => {
-  if (ref?.$type === 'org.hypercerts.view.defs#accountRef') {
+  if (ref?.$type === accountRefSchema.$type && 'did' in ref) {
     actorDids.add(ref.did)
   }
 }
 
-const collectActorDids = (feed: readonly ViewFeedOutputRow[]): string[] => {
-  const dids = new Set<string>()
+const collectActorDids = (feed: readonly ViewFeedOutputRow[]): DidString[] => {
+  const dids = new Set<DidString>()
   for (const row of feed) {
-    if (row.$type === 'org.hypercerts.view.defs#itemView') {
+    if (row.$type === itemView.$type) {
       addPartyRef(row.actor, dids)
       addPartyRef(row.subject, dids)
       addPartyRef(row.context, dids)
@@ -73,27 +94,23 @@ const collectActorDids = (feed: readonly ViewFeedOutputRow[]): string[] => {
 const collectRecordUris = (
   feed: readonly ViewFeedOutputRow[],
 ): {
-  readonly uris: readonly string[]
-  readonly fallbacks: ReadonlyMap<string, string | undefined>
+  readonly uris: readonly AtUriString[]
+  readonly fallbacks: ReadonlyMap<AtUriString, CidString | undefined>
 } => {
-  const fallbacks = new Map<string, string | undefined>()
-  const add = (uri: string, cid: string | undefined): void => {
-    const valid = validCid(cid)
+  const fallbacks = new Map<AtUriString, CidString | undefined>()
+  const add = (uri: AtUriString, cid: CidString | undefined): void => {
     const existing = fallbacks.get(uri)
-    if (
-      !fallbacks.has(uri) ||
-      (existing === undefined && valid !== undefined)
-    ) {
-      fallbacks.set(uri, valid)
+    if (!fallbacks.has(uri) || (existing === undefined && cid !== undefined)) {
+      fallbacks.set(uri, cid)
     }
   }
-  const addRef = (ref: ViewPartyRef | undefined): void => {
-    if (ref?.$type === 'org.hypercerts.view.defs#recordRef') {
+  const addRef = (ref: ViewRefLike | undefined): void => {
+    if (ref?.$type === recordRefSchema.$type && 'uri' in ref) {
       add(ref.uri, ref.cid)
     }
   }
   for (const row of feed) {
-    if (row.$type === 'org.hypercerts.view.defs#itemView') {
+    if (row.$type === itemView.$type) {
       add(row.uri, row.cid)
       addRef(row.subject)
       addRef(row.context)

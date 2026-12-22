@@ -22,6 +22,7 @@ import {
   buildRecordViewBasic,
 } from '../src/views/record-views.js'
 import { groupViewFeedRows } from '../src/views/grouping.js'
+import { accountRef, recordRef } from '../src/views/refs.js'
 import { defineSqlViewFeed } from '../src/views/sql-feed.js'
 import type {
   NormalizedViewParams,
@@ -1258,17 +1259,18 @@ it('hydrates only refs emitted by a capped actor-anchored group', async () => {
     { length: 15 },
     (_, index) => `did:plc:subject${String(index + 1).padStart(2, '0')}`,
   )
-  const rows: ViewFeedRow[] = subjectDids.map((did, index) => ({
-    uri: `at://${actorDid}/app.certified.badge.award/${String(index)}`,
-    cid,
-    actorDid,
-    kind: 'endorsement',
-    sortAt: `2026-07-21T10:${String(59 - index).padStart(2, '0')}:00.000000Z`,
-    subject: {
-      $type: 'org.hypercerts.view.defs#accountRef',
-      did,
-    },
-  }))
+  const rows: ViewFeedRow[] = subjectDids.map((did, index) => {
+    const subject = accountRef(did)
+    if (subject === undefined) throw new Error('Expected a valid subject DID')
+    return {
+      uri: `at://${actorDid}/app.certified.badge.award/${String(index)}`,
+      cid,
+      actorDid,
+      kind: 'endorsement',
+      sortAt: `2026-07-21T10:${String(59 - index).padStart(2, '0')}:00.000000Z`,
+      subject,
+    }
+  })
   const grouped = groupViewFeedRows({
     rows,
     endOfStream: true,
@@ -1300,9 +1302,11 @@ it('hydrates only refs emitted by a capped actor-anchored group', async () => {
   expect(group.subjects).toHaveLength(10)
   expect(
     group.subjects?.map((member) =>
-      member.ref.$type === 'org.hypercerts.view.defs#accountRef'
+      'did' in member.ref
         ? member.ref.did
-        : member.ref.uri,
+        : 'uri' in member.ref
+          ? member.ref.uri
+          : '',
     ),
   ).toEqual(subjectDids.slice(0, 10))
   expect(output.actors).toHaveLength(11)
@@ -1322,17 +1326,21 @@ it('hydrates a subject-anchored group shared record and only capped actor DIDs',
     { length: 15 },
     (_, index) => `did:plc:follower${String(index + 1).padStart(2, '0')}`,
   )
-  const rows: ViewFeedRow[] = actorDids.map((did, index) => ({
-    uri: `at://${did}/app.certified.graph.entityFollow/${String(index)}`,
-    cid,
-    actorDid: did,
-    kind: 'project-follow',
-    sortAt: `2026-07-21T10:${String(59 - index).padStart(2, '0')}:00.000000Z`,
-    subject: {
-      $type: 'org.hypercerts.view.defs#recordRef',
-      uri: projectUri,
-    },
-  }))
+  const rows: ViewFeedRow[] = actorDids.map((did, index) => {
+    const actor = accountRef(did)
+    const subject = recordRef(projectUri)
+    if (actor === undefined || subject === undefined) {
+      throw new Error('Expected valid actor DID and project URI')
+    }
+    return {
+      uri: `at://${did}/app.certified.graph.entityFollow/${String(index)}`,
+      cid,
+      actorDid: actor.did,
+      kind: 'project-follow',
+      sortAt: `2026-07-21T10:${String(59 - index).padStart(2, '0')}:00.000000Z`,
+      subject,
+    }
+  })
   const grouped = groupViewFeedRows({
     rows,
     endOfStream: true,

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
-import { jsonToLex, type JsonObject } from '@atproto/lex'
+import { jsonToLex, type $Typed, type JsonObject } from '@atproto/lex'
 import { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
+import type { GroupView } from '../src/lexicons/org/hypercerts/view/defs.js'
 import { $output as feedOutput } from '../src/lexicons/org/hypercerts/view/getFeed.js'
 import { $output as skeletonOutput } from '../src/lexicons/org/hypercerts/view/getFeedSkeleton.js'
 import {
@@ -22,10 +23,7 @@ import {
 } from '../src/views/service.js'
 import type { ViewActorReader } from '../src/views/actor-reader.js'
 import type { ViewRecordReader } from '../src/views/record-reader.js'
-import type {
-  ViewFeedOutputRow,
-  ViewGroupView,
-} from '../src/views/view-types.js'
+import type { ViewFeedOutputRow } from '../src/views/view-types.js'
 import {
   CERTIFIED_NETWORK_FEED_ID,
   CERTIFIED_NETWORK_GROUPING,
@@ -115,9 +113,11 @@ const itemViews = (feed: readonly ViewFeedOutputRow[]) =>
       row.$type === 'org.hypercerts.view.defs#itemView',
   )
 
-const groupViews = (feed: readonly ViewFeedOutputRow[]): ViewGroupView[] =>
+const groupViews = (
+  feed: readonly ViewFeedOutputRow[],
+): $Typed<GroupView>[] =>
   feed.filter(
-    (row): row is ViewGroupView =>
+    (row): row is $Typed<GroupView> =>
       row.$type === 'org.hypercerts.view.defs#groupView',
   )
 

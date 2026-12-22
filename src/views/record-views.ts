@@ -1,11 +1,32 @@
-import { graphemeLen, utf8Len } from '@atproto/lex'
+import {
+  graphemeLen,
+  utf8Len,
+  type $Typed,
+  type AtUriString,
+  type CidString,
+  type UriString,
+} from '@atproto/lex'
 
 import { toProtocolBlobRef } from '../hydration/validation.js'
+import {
+  largeImage as largeImageSchema,
+  smallBlob as smallBlobSchema,
+  smallImage as smallImageSchema,
+  uri as uriSchema,
+  type LargeImage,
+  type SmallBlob,
+  type SmallImage,
+  type Uri,
+} from '../lexicons/org/hypercerts/defs.js'
 import {
   activityRecordView,
   collectionRecordView,
   recordViewBasic,
   updateRecordView,
+  type ActivityRecordView,
+  type CollectionRecordView,
+  type RecordViewBasic,
+  type UpdateRecordView,
 } from '../lexicons/org/hypercerts/view/defs.js'
 import type { ViewRecordContext } from './record-reader.js'
 import { validAtUri, validCid, validDatetime, validUri } from './refs.js'
@@ -13,21 +34,7 @@ import type {
   ViewCustomRecordViewDefinition,
   ViewRecordViewsConfig,
 } from './types.js'
-import type {
-  ViewActivityView,
-  ViewActorImage,
-  ViewCollectionImage,
-  ViewCollectionView,
-  ViewCustomRecordView,
-  ViewRecordBasic,
-  ViewRecordSubtype,
-  ViewRecordView,
-  ViewSmallBlob,
-  ViewSmallImage,
-  ViewUpdateImage,
-  ViewUpdateView,
-  ViewUriImage,
-} from './view-types.js'
+import type { ViewCustomRecordView, ViewRecordView } from './view-types.js'
 
 const MAX_TITLE_BYTES = 800
 const MAX_TITLE_GRAPHEMES = 80
@@ -42,6 +49,17 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
 const SMALL_IMAGE_MAX_BYTES = 5_242_880
 const LARGE_IMAGE_MAX_BYTES = 10_485_760
 const SMALL_BLOB_MAX_BYTES = 10_485_760
+
+type ViewUriImage = $Typed<Uri>
+type ViewSmallImage = $Typed<SmallImage>
+type ViewLargeImage = $Typed<LargeImage>
+type ViewSmallBlob = $Typed<SmallBlob>
+type ViewActorImage = ViewUriImage | ViewSmallImage
+type ViewCollectionImage = ViewActorImage | ViewLargeImage
+type ViewUpdateImage = ViewUriImage | ViewSmallBlob
+
+type ViewRecordSubtype =
+  'activity' | 'collection' | 'update' | 'evaluation' | 'measurement'
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -87,17 +105,15 @@ const protocolBlobRef = (
 }
 
 const uriImage = (value: unknown): ViewUriImage | undefined => {
-  if (!isObject(value) || value.$type !== 'org.hypercerts.defs#uri') {
+  if (!isObject(value) || value.$type !== uriSchema.$type) {
     return undefined
   }
   const uri = validUri(value.uri)
-  return uri === undefined
-    ? undefined
-    : { $type: 'org.hypercerts.defs#uri', uri }
+  return uri === undefined ? undefined : { $type: uriSchema.$type, uri }
 }
 
 const smallImage = (value: unknown): ViewSmallImage | undefined => {
-  if (!isObject(value) || value.$type !== 'org.hypercerts.defs#smallImage') {
+  if (!isObject(value) || value.$type !== smallImageSchema.$type) {
     return undefined
   }
   const image = protocolBlobRef(
@@ -107,11 +123,11 @@ const smallImage = (value: unknown): ViewSmallImage | undefined => {
   )
   return image === undefined
     ? undefined
-    : { $type: 'org.hypercerts.defs#smallImage', image }
+    : { $type: smallImageSchema.$type, image }
 }
 
-const largeImage = (value: unknown): ViewCollectionImage | undefined => {
-  if (!isObject(value) || value.$type !== 'org.hypercerts.defs#largeImage') {
+const largeImage = (value: unknown): ViewLargeImage | undefined => {
+  if (!isObject(value) || value.$type !== largeImageSchema.$type) {
     return undefined
   }
   const image = protocolBlobRef(
@@ -121,19 +137,17 @@ const largeImage = (value: unknown): ViewCollectionImage | undefined => {
   )
   return image === undefined
     ? undefined
-    : { $type: 'org.hypercerts.defs#largeImage', image }
+    : { $type: largeImageSchema.$type, image }
 }
 
 const smallBlobImage = (value: unknown): ViewSmallBlob | undefined => {
-  if (!isObject(value) || value.$type !== 'org.hypercerts.defs#smallBlob') {
+  if (!isObject(value) || value.$type !== smallBlobSchema.$type) {
     return undefined
   }
   const blob = protocolBlobRef(value.blob, SMALL_BLOB_MAX_BYTES, (mimeType) =>
     mimeType.startsWith('image/'),
   )
-  return blob === undefined
-    ? undefined
-    : { $type: 'org.hypercerts.defs#smallBlob', blob }
+  return blob === undefined ? undefined : { $type: smallBlobSchema.$type, blob }
 }
 
 const activityImage = (value: unknown): ViewActorImage | undefined =>
@@ -155,7 +169,7 @@ const updateImage = (
 
 const basicUpdateImage = (
   record: Record<string, unknown>,
-): string | undefined => {
+): UriString | undefined => {
   if (!Array.isArray(record.content)) return undefined
   for (const entry of record.content) {
     const image = uriImage(entry)
@@ -164,7 +178,7 @@ const basicUpdateImage = (
   return undefined
 }
 
-const uriImageString = (value: unknown): string | undefined =>
+const uriImageString = (value: unknown): UriString | undefined =>
   uriImage(value)?.uri
 
 const subtypeForCollection = (
@@ -187,7 +201,7 @@ const subtypeForCollection = (
 }
 
 type BasicRecordFields = Pick<
-  ViewRecordBasic,
+  RecordViewBasic,
   'title' | 'shortDescription' | 'image'
 >
 
@@ -209,7 +223,7 @@ const basicTitleAndDescriptionFields = (
   }
 }
 
-const basicImageField = (image: string | undefined): BasicRecordFields => ({
+const basicImageField = (image: UriString | undefined): BasicRecordFields => ({
   ...(image === undefined ? {} : { image }),
 })
 
@@ -263,10 +277,10 @@ const basicFieldsForSubtype = (
 
 /** Builds one basic record view, omitting every invalid or oversized field. */
 export const buildRecordViewBasic = (
-  uri: string,
+  uri: AtUriString,
   context: ViewRecordContext | undefined,
   fallbackCid?: string,
-): ViewRecordBasic => {
+): $Typed<RecordViewBasic> => {
   const cid = validCid(context?.cid) ?? validCid(fallbackCid)
   if (context === undefined) {
     return {
@@ -278,7 +292,7 @@ export const buildRecordViewBasic = (
 
   const subtype = subtypeForCollection(context.collection)
   const record = isObject(context.record) ? context.record : undefined
-  const base: ViewRecordBasic = {
+  const base: $Typed<RecordViewBasic> = {
     $type: recordViewBasic.$type,
     uri,
     ...(cid === undefined ? {} : { cid }),
@@ -292,10 +306,10 @@ export const buildRecordViewBasic = (
 }
 
 const buildActivityRecordView = (
-  uri: string,
+  uri: AtUriString,
   context: ViewRecordContext,
   record: Record<string, unknown>,
-): ViewActivityView | undefined => {
+): $Typed<ActivityRecordView> | undefined => {
   const title = record.title
   if (typeof title !== 'string') return undefined
   const cid = validCid(context.cid)
@@ -322,10 +336,10 @@ const buildActivityRecordView = (
 }
 
 const buildCollectionRecordView = (
-  uri: string,
+  uri: AtUriString,
   context: ViewRecordContext,
   record: Record<string, unknown>,
-): ViewCollectionView | undefined => {
+): $Typed<CollectionRecordView> | undefined => {
   const title = record.title
   if (typeof title !== 'string') return undefined
   const cid = validCid(context.cid)
@@ -351,7 +365,7 @@ const buildCollectionRecordView = (
 
 const updateTarget = (
   value: unknown,
-): { readonly uri: string; readonly cid: string } | undefined => {
+): { readonly uri: AtUriString; readonly cid: CidString } | undefined => {
   if (!isObject(value)) return undefined
   const uri = validAtUri(value.uri)
   const cid = validCid(value.cid)
@@ -359,10 +373,10 @@ const updateTarget = (
 }
 
 const buildUpdateRecordView = (
-  uri: string,
+  uri: AtUriString,
   context: ViewRecordContext,
   record: Record<string, unknown>,
-): ViewUpdateView => {
+): $Typed<UpdateRecordView> => {
   const cid = validCid(context.cid)
   const title = optionalString(record.title)
   const shortDescription = optionalString(record.shortDescription)
@@ -414,12 +428,39 @@ const buildCustomRecordView = (
   return undefined
 }
 
+const buildSharedRecordView = (
+  uri: AtUriString,
+  context: ViewRecordContext,
+  record: Record<string, unknown>,
+  recordViews: ViewRecordViewsConfig,
+): ViewRecordView | undefined => {
+  if (
+    context.collection === 'org.hypercerts.claim.activity' &&
+    recordViews.shared.includes('activityRecordView')
+  ) {
+    return buildActivityRecordView(uri, context, record)
+  }
+  if (
+    context.collection === 'org.hypercerts.collection' &&
+    recordViews.shared.includes('collectionRecordView')
+  ) {
+    return buildCollectionRecordView(uri, context, record)
+  }
+  if (
+    context.collection === 'org.hypercerts.context.attachment' &&
+    recordViews.shared.includes('updateRecordView')
+  ) {
+    return buildUpdateRecordView(uri, context, record)
+  }
+  return undefined
+}
+
 /**
  * Builds the configured custom or shared typed record view for a feed, or
  * falls back to recordViewBasic when the record cannot satisfy a view contract.
  */
 export const buildRecordView = (
-  uri: string,
+  uri: AtUriString,
   context: ViewRecordContext | undefined,
   fallbackCid: string | undefined,
   recordViews: ViewRecordViewsConfig,
@@ -436,25 +477,13 @@ export const buildRecordView = (
   if (custom !== undefined) return custom
 
   if (context !== undefined && isObject(context.record)) {
-    const record = context.record
-    if (
-      context.collection === 'org.hypercerts.claim.activity' &&
-      recordViews.shared.includes('activityRecordView')
-    ) {
-      const view = buildActivityRecordView(uri, context, record)
-      if (view !== undefined) return view
-    } else if (
-      context.collection === 'org.hypercerts.collection' &&
-      recordViews.shared.includes('collectionRecordView')
-    ) {
-      const view = buildCollectionRecordView(uri, context, record)
-      if (view !== undefined) return view
-    } else if (
-      context.collection === 'org.hypercerts.context.attachment' &&
-      recordViews.shared.includes('updateRecordView')
-    ) {
-      return buildUpdateRecordView(uri, context, record)
-    }
+    const sharedView = buildSharedRecordView(
+      uri,
+      context,
+      context.record,
+      recordViews,
+    )
+    if (sharedView !== undefined) return sharedView
   }
   return buildRecordViewBasic(uri, context, fallbackCid)
 }

@@ -1,5 +1,9 @@
-import type { Schema } from '@atproto/lex'
+import type { $Typed, DidString, Schema } from '@atproto/lex'
 
+import type {
+  AccountRef,
+  RecordRef,
+} from '../lexicons/org/hypercerts/view/defs.js'
 import type { ViewRecordContext } from './record-reader.js'
 
 /** Public item kinds emitted by the org.hypercerts.view feed procedures. */
@@ -20,17 +24,10 @@ export const VIEW_KINDS = [
 export type ViewKind = (typeof VIEW_KINDS)[number]
 
 /** Account reference accepted in item and group ref unions. */
-export interface ViewAccountRef {
-  readonly $type: 'org.hypercerts.view.defs#accountRef'
-  readonly did: string
-}
+export type ViewAccountRef = $Typed<AccountRef>
 
 /** Record reference accepted in item and group ref unions. */
-export interface ViewRecordRef {
-  readonly $type: 'org.hypercerts.view.defs#recordRef'
-  readonly uri: string
-  readonly cid?: string
-}
+export type ViewRecordRef = $Typed<RecordRef>
 
 /** Account or record reference; external parties are not part of the view contract. */
 export type ViewPartyRef = ViewAccountRef | ViewRecordRef
@@ -131,7 +128,7 @@ export interface ResolvedViewFeedRequest<
 export interface ViewFeedRow {
   readonly uri: string
   readonly cid?: string
-  readonly actorDid: string
+  readonly actorDid: DidString
   readonly kind: ViewKind
   readonly sortAt: string
   readonly createdAt?: string

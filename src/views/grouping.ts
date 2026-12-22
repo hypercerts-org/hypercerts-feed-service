@@ -1,3 +1,4 @@
+import { accountRef } from './refs.js'
 import type {
   ViewCursorPosition,
   ViewFeedCursorPositionResult,
@@ -118,10 +119,15 @@ interface GroupCandidate {
   readonly actor: ViewPartyRef
 }
 
-const actorRefForRow = (row: ViewFeedRow): ViewPartyRef => ({
-  $type: 'org.hypercerts.view.defs#accountRef',
-  did: row.actorDid,
-})
+const actorRefForRow = (row: ViewFeedRow): ViewPartyRef => {
+  const ref = accountRef(row.actorDid)
+  if (ref === undefined) {
+    throw new Error(
+      'View grouping encountered an invalid actor DID; verify the feed SQL row mapping before serving grouped view pages.',
+    )
+  }
+  return ref
+}
 
 const candidateForRow = (
   row: ViewFeedRow,
