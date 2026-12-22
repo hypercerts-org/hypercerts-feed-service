@@ -24,10 +24,10 @@ const REQUEST_FIELDS = [
   'cursor',
 ] as const
 
-const normalizeParams = (
-  config: ViewFeedConfig,
+const normalizeParams = <Params extends NormalizedViewParams>(
+  config: ViewFeedConfig<Params>,
   rawParams: unknown,
-): NormalizedViewParams => {
+): Params => {
   const expectedType = config.paramsType
   if (rawParams === undefined) {
     throw invalidViewRequest(

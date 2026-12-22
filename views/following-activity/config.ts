@@ -44,6 +44,11 @@ export const FOLLOWING_ACTIVITY_KINDS = [
 
 export type FollowingActivityKind = (typeof FOLLOWING_ACTIVITY_KINDS)[number]
 
+/** Feed-owned normalized params for following-activity. */
+export interface FollowingActivityViewParams extends NormalizedViewParams {
+  readonly actorDid?: string
+}
+
 const FOLLOWING_ACTIVITY_KIND_SET = new Set<string>(FOLLOWING_ACTIVITY_KINDS)
 
 const isFollowingActivityKind = (
@@ -138,7 +143,7 @@ const FOLLOWING_ACTIVITY_PARAMS_CONTEXT: ViewParamsContext = {
 
 const parseFollowingActivityParams = (
   rawParams: Readonly<Record<string, unknown>>,
-): NormalizedViewParams => {
+): FollowingActivityViewParams => {
   const context = FOLLOWING_ACTIVITY_PARAMS_CONTEXT
   const kinds = parseViewKinds(context, rawParams.kinds)
   const actorDid =
@@ -148,7 +153,6 @@ const parseFollowingActivityParams = (
   assertViewParamsMatchLexicon(context, followingParams, rawParams)
   return {
     kinds,
-    trustedEvaluators: [],
     ...(actorDid === undefined ? {} : { actorDid }),
   }
 }
@@ -174,34 +178,38 @@ const RECORD_VIEWS: ViewRecordViewsConfig = {
  */
 export const createFollowingActivityFeed = (
   runtime: ViewSqlRuntime<FollowingActivityViewQueryRow>,
-): ViewFeedConfig =>
-  defineSqlViewFeed(runtime, {
-    id: FOLLOWING_ACTIVITY_FEED_ID,
-    description:
-      'Viewer-scoped Following activity feed over current Certified follows, project follows, and reposts.',
-    requiresViewer: true,
-    paramsType: FOLLOWING_ACTIVITY_PARAMS_TYPE,
-    acceptedParams: ACCEPTED_PARAMS,
-    supportedKinds: FOLLOWING_ACTIVITY_KINDS,
-    defaultLimit: 20,
-    maxLimit: 50,
-    grouping: GROUPING,
-    recordViews: RECORD_VIEWS,
-    parseParams: parseFollowingActivityParams,
-    sql: FOLLOWING_ACTIVITY_QUERY,
-    bind: ({ request, cursor, fetchLimit }) => [
-      request.viewerDid ?? null,
-      request.params.actorDid ?? null,
-      request.params.kinds,
-      cursor?.value ?? null,
-      cursor?.uri ?? null,
-      fetchLimit,
-    ],
-    mapRow: mapFollowingActivityViewRow,
-  })
+): ViewFeedConfig<FollowingActivityViewParams> =>
+  defineSqlViewFeed<FollowingActivityViewQueryRow, FollowingActivityViewParams>(
+    runtime,
+    {
+      id: FOLLOWING_ACTIVITY_FEED_ID,
+      description:
+        'Viewer-scoped Following activity feed over current Certified follows, project follows, and reposts.',
+      requiresViewer: true,
+      paramsType: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+      acceptedParams: ACCEPTED_PARAMS,
+      supportedKinds: FOLLOWING_ACTIVITY_KINDS,
+      defaultLimit: 20,
+      maxLimit: 50,
+      grouping: GROUPING,
+      recordViews: RECORD_VIEWS,
+      parseParams: parseFollowingActivityParams,
+      sql: FOLLOWING_ACTIVITY_QUERY,
+      bind: ({ request, cursor, fetchLimit }) => [
+        request.viewerDid ?? null,
+        request.params.actorDid ?? null,
+        request.params.kinds,
+        cursor?.value ?? null,
+        cursor?.uri ?? null,
+        fetchLimit,
+      ],
+      mapRow: mapFollowingActivityViewRow,
+    },
+  )
 
 /** Uniform factory entry point used by the generated production view feed registry. */
 export const createViewFeed = (
   runtime: ViewSqlRuntime<FollowingActivityViewQueryRow>,
   _options: ViewFeedFactoryOptions,
-): ViewFeedConfig => createFollowingActivityFeed(runtime)
+): ViewFeedConfig<FollowingActivityViewParams> =>
+  createFollowingActivityFeed(runtime)

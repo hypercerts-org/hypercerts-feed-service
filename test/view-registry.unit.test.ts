@@ -36,7 +36,7 @@ const expectationFeed = (id: string): ViewFeedConfig => ({
   defaultLimit: 20,
   maxLimit: 50,
   recordViews: { shared: [], custom: [] },
-  parseParams: () => ({ kinds: [], trustedEvaluators: [] }),
+  parseParams: () => ({ kinds: [] }),
   loadPage: () => Promise.resolve({ rows: [] }),
 })
 
@@ -238,10 +238,10 @@ describe('ViewFeedRegistry', () => {
 
   it('rejects a feed declaring paramsType without a parseParams parser', () => {
     const { parseParams: _parseParams, ...feedWithoutParser } =
-      expectationFeed('certified.network')
+      expectationFeed('certified-network')
 
     expect(() => new ViewFeedRegistry([feedWithoutParser])).toThrow(
-      'View feed registry entry "certified.network" declares paramsType "org.hypercerts.view.certified.network#params" without parseParams; configure that feed\'s params parser and normalizer before registering it.',
+      'View feed registry entry "certified-network" declares paramsType "org.hypercerts.view.certified-network#params" without parseParams; configure that feed\'s params parser and normalizer before registering it.',
     )
   })
 

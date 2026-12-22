@@ -9,15 +9,22 @@ import {
   createRegisteredViewRegistry,
   type ViewFeedDatabase,
 } from '../src/views/registered.js'
-import type { ViewFeedConfig } from '../src/views/types.js'
+import type {
+  NormalizedViewParams,
+  ViewFeedConfig,
+} from '../src/views/types.js'
 import {
   CERTIFIED_NETWORK_FEED_ID,
   CERTIFIED_NETWORK_PARAMS_TYPE,
+  createCertifiedNetworkFeed,
+  type CertifiedNetworkViewParams,
 } from '../views/certified-network/config.js'
 import {
-  MAEARTH_FOLLOWING_FEED_ID,
-  MAEARTH_FOLLOWING_PARAMS_TYPE,
-} from '../views/maearth-following/config.js'
+  FOLLOWING_ACTIVITY_FEED_ID,
+  FOLLOWING_ACTIVITY_PARAMS_TYPE,
+  createFollowingActivityFeed,
+  type FollowingActivityViewParams,
+} from '../views/following-activity/config.js'
 
 const viewerDid = 'did:plc:ar7c4by46qjdydhdevvrndac'
 const otherDid = 'did:plc:ewvi7nxzyoun6zhxrhs64oiz'
@@ -109,19 +116,19 @@ const certifiedParams = (
   ...fields,
 })
 
-const maearthRequest = (
+const followingRequest = (
   overrides: Readonly<Record<string, unknown>> = {},
 ): Record<string, unknown> => ({
-  feedId: MAEARTH_FOLLOWING_FEED_ID,
+  feedId: FOLLOWING_ACTIVITY_FEED_ID,
   viewerDid,
-  params: { $type: MAEARTH_FOLLOWING_PARAMS_TYPE },
+  params: { $type: FOLLOWING_ACTIVITY_PARAMS_TYPE },
   ...overrides,
 })
 
-const maearthParams = (
+const followingActivityParams = (
   fields: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> => ({
-  $type: MAEARTH_FOLLOWING_PARAMS_TYPE,
+  $type: FOLLOWING_ACTIVITY_PARAMS_TYPE,
   ...fields,
 })
 
@@ -131,25 +138,76 @@ const uniqueEvaluatorDids = (count: number): string[] =>
     (_, index) => `did:plc:evaluator${String(index).padStart(3, '0')}`,
   )
 
-describe('view request feed dispatch and wrapper shape', () => {
-  it.each(['hypercerts', 'maearth', 'future.unknown'])(
-    'rejects retired or unknown feedId %s with UnsupportedFeed',
-    (feedId) => {
-      const error = expectFeedError(
-        () =>
-          resolve(
-            certifiedRequest({
-              feedId,
-            }),
-          ),
-        { code: FeedErrorCode.UnsupportedFeed, status: 400 },
-      )
+type SharedParamsFeedFields = Exclude<keyof NormalizedViewParams, 'kinds'>
+const sharedParamsHaveNoFeedSpecificFields: SharedParamsFeedFields extends never
+  ? true
+  : never = true
 
-      expect(error.message).toContain(JSON.stringify(feedId))
-      expect(error.message).toContain('certified.network')
-      expect(error.message).toContain('maearth.following')
-    },
-  )
+const noQueryViewDatabase = {
+  query: () =>
+    Promise.reject(
+      new Error('params normalization must not query the database'),
+    ),
+}
+
+describe('view params ownership', () => {
+  it('keeps feed-specific fields off the shared normalized params type', () => {
+    expect(sharedParamsHaveNoFeedSpecificFields).toBe(true)
+  })
+
+  it('lets each feed config own its normalized params type and parser', () => {
+    const certifiedFeed = createCertifiedNetworkFeed(
+      { database: noQueryViewDatabase },
+      [],
+    )
+    const certifiedParams: CertifiedNetworkViewParams =
+      certifiedFeed.parseParams({
+        $type: CERTIFIED_NETWORK_PARAMS_TYPE,
+        kinds: ['cert'],
+        trustedEvaluators: [evaluatorDid],
+      })
+    expect(certifiedParams).toEqual({
+      kinds: ['cert'],
+      trustedEvaluators: [evaluatorDid],
+    })
+
+    const followingFeed = createFollowingActivityFeed({
+      database: noQueryViewDatabase,
+    })
+    const followingParams: FollowingActivityViewParams =
+      followingFeed.parseParams({
+        $type: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+        actorDid: otherDid,
+      })
+    expect(followingParams).toEqual({
+      kinds: [],
+      actorDid: otherDid,
+    })
+  })
+})
+
+describe('view request feed dispatch and wrapper shape', () => {
+  it.each([
+    'hypercerts',
+    'maearth',
+    'certified.network',
+    'maearth.following',
+    'future.unknown',
+  ])('rejects retired or unknown feedId %s with UnsupportedFeed', (feedId) => {
+    const error = expectFeedError(
+      () =>
+        resolve(
+          certifiedRequest({
+            feedId,
+          }),
+        ),
+      { code: FeedErrorCode.UnsupportedFeed, status: 400 },
+    )
+
+    expect(error.message).toContain(JSON.stringify(feedId))
+    expect(error.message).toContain(CERTIFIED_NETWORK_FEED_ID)
+    expect(error.message).toContain(FOLLOWING_ACTIVITY_FEED_ID)
+  })
 
   it.each([null, [], 'request', 42])(
     'rejects a non-object request body %j',
@@ -174,7 +232,10 @@ describe('view request feed dispatch and wrapper shape', () => {
   )
 
   it('resolves a feed-owned custom params parser and preserves custom fields', () => {
-    const customFeed: ViewFeedConfig = {
+    interface CustomViewParams extends NormalizedViewParams {
+      readonly customFilter: string
+    }
+    const customFeed: ViewFeedConfig<CustomViewParams> = {
       id: 'custom.feed',
       description: 'Custom feed with feed-owned params parser',
       requiresViewer: false,
@@ -188,7 +249,6 @@ describe('view request feed dispatch and wrapper shape', () => {
       recordViews: { shared: [], custom: [] },
       parseParams: (rawParams) => ({
         kinds: [],
-        trustedEvaluators: [],
         customFilter:
           typeof rawParams.customFilter === 'string'
             ? rawParams.customFilter.trim()
@@ -212,7 +272,6 @@ describe('view request feed dispatch and wrapper shape', () => {
     expect(resolved.feed.id).toBe('custom.feed')
     expect(resolved.request.params).toEqual({
       kinds: [],
-      trustedEvaluators: [],
       customFilter: 'recent',
     })
     expect(resolved.request.limit).toBe(3)
@@ -246,18 +305,17 @@ describe('view request viewer resolution', () => {
   })
 
   it('resolves both registered feeds with their feed-specific params', () => {
-    const maearth = resolve(
-      maearthRequest({
-        params: maearthParams({ actorDid: otherDid }),
+    const following = resolve(
+      followingRequest({
+        params: followingActivityParams({ actorDid: otherDid }),
       }),
     )
 
-    expect(maearth.feed.id).toBe(MAEARTH_FOLLOWING_FEED_ID)
-    expect(maearth.request).toEqual({
+    expect(following.feed.id).toBe(FOLLOWING_ACTIVITY_FEED_ID)
+    expect(following.request).toEqual({
       viewerDid,
       params: {
         kinds: [],
-        trustedEvaluators: [],
         actorDid: otherDid,
       },
       limit: 20,
@@ -458,13 +516,13 @@ describe('view request params validation', () => {
       () =>
         resolve(
           certifiedRequest({
-            params: { $type: MAEARTH_FOLLOWING_PARAMS_TYPE },
+            params: { $type: FOLLOWING_ACTIVITY_PARAMS_TYPE },
           }),
         ),
       { code: FeedErrorCode.InvalidRequest, status: 400 },
     )
 
-    expect(error.message).toContain(MAEARTH_FOLLOWING_PARAMS_TYPE)
+    expect(error.message).toContain(FOLLOWING_ACTIVITY_PARAMS_TYPE)
     expect(error.message).toContain(CERTIFIED_NETWORK_FEED_ID)
     expect(error.message).toContain(CERTIFIED_NETWORK_PARAMS_TYPE)
     expect(error.message).toContain(
@@ -488,19 +546,21 @@ describe('view request params validation', () => {
       expect(certified.message).toContain(field)
     }
 
-    const maearth = expectFeedError(
+    const following = expectFeedError(
       () =>
         resolve(
-          maearthRequest({
-            params: maearthParams({ trustedEvaluators: [evaluatorDid] }),
+          followingRequest({
+            params: followingActivityParams({
+              trustedEvaluators: [evaluatorDid],
+            }),
           }),
         ),
       { code: FeedErrorCode.InvalidRequest, status: 400 },
     )
-    expect(maearth.message).toContain('"trustedEvaluators"')
-    expect(maearth.message).toContain(MAEARTH_FOLLOWING_FEED_ID)
-    expect(maearth.message).toContain('kinds')
-    expect(maearth.message).toContain('actorDid')
+    expect(following.message).toContain('"trustedEvaluators"')
+    expect(following.message).toContain(FOLLOWING_ACTIVITY_FEED_ID)
+    expect(following.message).toContain('kinds')
+    expect(following.message).toContain('actorDid')
   })
 
   it('normalizes omitted kinds to empty and preserves deduped order', () => {
@@ -570,18 +630,18 @@ describe('view request params validation', () => {
       'cert, collection, project-with-cert, evaluation, measurement, endorsement, update',
     )
 
-    const maearth = expectFeedError(
+    const following = expectFeedError(
       () =>
         resolve(
-          maearthRequest({
-            params: maearthParams({ kinds: ['cert'] }),
+          followingRequest({
+            params: followingActivityParams({ kinds: ['cert'] }),
           }),
         ),
       { code: FeedErrorCode.InvalidRequest, status: 422 },
     )
-    expect(maearth.message).toContain('"cert"')
-    expect(maearth.message).toContain(MAEARTH_FOLLOWING_FEED_ID)
-    expect(maearth.message).toContain(
+    expect(following.message).toContain('"cert"')
+    expect(following.message).toContain(FOLLOWING_ACTIVITY_FEED_ID)
+    expect(following.message).toContain(
       'update, repost, project-follow, account-follow',
     )
   })
@@ -610,10 +670,9 @@ describe('view request params validation', () => {
         }),
       }),
     )
-    expect(deduped.request.params.trustedEvaluators).toEqual([
-      evaluatorDid,
-      otherDid,
-    ])
+    expect(deduped.request.params).toMatchObject({
+      trustedEvaluators: [evaluatorDid, otherDid],
+    })
 
     const sixtyFour = uniqueEvaluatorDids(64)
     const accepted = resolve(
@@ -621,7 +680,9 @@ describe('view request params validation', () => {
         params: certifiedParams({ trustedEvaluators: sixtyFour }),
       }),
     )
-    expect(accepted.request.params.trustedEvaluators).toHaveLength(64)
+    expect(accepted.request.params).toMatchObject({
+      trustedEvaluators: sixtyFour,
+    })
 
     const repeated = [...sixtyFour, ...sixtyFour.slice(0, 33)]
     const acceptedWithDuplicates = resolve(
@@ -629,9 +690,9 @@ describe('view request params validation', () => {
         params: certifiedParams({ trustedEvaluators: repeated }),
       }),
     )
-    expect(
-      acceptedWithDuplicates.request.params.trustedEvaluators,
-    ).toHaveLength(64)
+    expect(acceptedWithDuplicates.request.params).toMatchObject({
+      trustedEvaluators: uniqueEvaluatorDids(64),
+    })
 
     const sixtyFive = uniqueEvaluatorDids(65)
     const error = expectFeedError(
@@ -686,9 +747,11 @@ describe('view request params validation', () => {
         }),
       }),
     )
-    expect(normalized.request.params.organizationQuality).toEqual({
-      allowed: ['high-quality', 'standard'],
-      includeUnrated: true,
+    expect(normalized.request.params).toMatchObject({
+      organizationQuality: {
+        allowed: ['high-quality', 'standard'],
+        includeUnrated: true,
+      },
     })
 
     const empty = resolve(
@@ -698,13 +761,15 @@ describe('view request params validation', () => {
         }),
       }),
     )
-    expect(empty.request.params.organizationQuality).toEqual({
-      allowed: [],
-      includeUnrated: false,
+    expect(empty.request.params).toMatchObject({
+      organizationQuality: { allowed: [], includeUnrated: false },
     })
 
     const omitted = resolve(certifiedRequest())
-    expect(omitted.request.params.organizationQuality).toBeUndefined()
+    expect(omitted.request.params).toEqual({
+      kinds: [],
+      trustedEvaluators: [],
+    })
     expect('organizationQuality' in omitted.request.params).toBe(false)
   })
 
@@ -823,23 +888,28 @@ describe('view request params validation', () => {
     expect(nonObject.message).toContain('includeUnrated')
   })
 
-  it('validates and normalizes optional actorDid for maearth.following', () => {
+  it('validates and normalizes optional actorDid for following-activity', () => {
     const accepted = resolve(
-      maearthRequest({ params: maearthParams({ actorDid: otherDid }) }),
+      followingRequest({
+        params: followingActivityParams({ actorDid: otherDid }),
+      }),
     )
-    expect(accepted.request.params.actorDid).toBe(otherDid)
+    expect(accepted.request.params).toMatchObject({ actorDid: otherDid })
 
-    const omitted = resolve(maearthRequest())
-    expect(omitted.request.params.actorDid).toBeUndefined()
+    const omitted = resolve(followingRequest())
+    expect(omitted.request.params).toEqual({ kinds: [] })
     expect('actorDid' in omitted.request.params).toBe(false)
 
     for (const actorDid of ['not-a-did', 42, null]) {
       const error = expectFeedError(
-        () => resolve(maearthRequest({ params: maearthParams({ actorDid }) })),
+        () =>
+          resolve(
+            followingRequest({ params: followingActivityParams({ actorDid }) }),
+          ),
         { code: FeedErrorCode.InvalidRequest, status: 422 },
       )
       expect(error.message).toContain('params.actorDid')
-      expect(error.message).toContain(MAEARTH_FOLLOWING_FEED_ID)
+      expect(error.message).toContain(FOLLOWING_ACTIVITY_FEED_ID)
       expect(error.message).toContain('valid DID')
     }
   })
@@ -930,7 +1000,7 @@ describe('view request limit and cursor', () => {
     })
 
     const wrongFeedCursor = encodeCursor(
-      MAEARTH_FOLLOWING_FEED_ID,
+      FOLLOWING_ACTIVITY_FEED_ID,
       { uri: targetUri, sortValue },
       timestampUriCursor,
     )

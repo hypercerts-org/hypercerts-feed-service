@@ -4,13 +4,14 @@ import { describe, expect, it } from 'vitest'
 import { encodeCursor, timestampUriCursor } from '../src/feed/cursor.js'
 import { FEED_COLLECTIONS } from '../src/feed/types.js'
 import type { ViewSqlQueryExecutor } from '../src/views/sql-feed.js'
-import type { NormalizedViewParams, ViewFeedRow } from '../src/views/types.js'
+import type { ViewFeedRow } from '../src/views/types.js'
 import {
   CERTIFIED_NETWORK_FEED_ID,
   CERTIFIED_NETWORK_KINDS,
   CERTIFIED_NETWORK_PARAMS_TYPE,
   createCertifiedNetworkFeed,
   mapCertifiedNetworkViewRow,
+  type CertifiedNetworkViewParams,
   type CertifiedNetworkViewQueryRow,
 } from '../views/certified-network/config.js'
 import {
@@ -19,6 +20,7 @@ import {
   FOLLOWING_ACTIVITY_PARAMS_TYPE,
   createFollowingActivityFeed,
   mapFollowingActivityViewRow,
+  type FollowingActivityViewParams,
   type FollowingActivityViewQueryRow,
 } from '../views/following-activity/config.js'
 
@@ -34,9 +36,12 @@ const updateUri = `at://${actorDid}/org.hypercerts.context.attachment/3kpn`
 const sortValue = '2026-07-21T10:00:00.000000Z'
 const createdAt = '2026-07-21T10:00:00.000Z'
 
-const emptyParams: NormalizedViewParams = {
+const emptyCertifiedParams: CertifiedNetworkViewParams = {
   kinds: [],
   trustedEvaluators: [],
+}
+const emptyFollowingParams: FollowingActivityViewParams = {
+  kinds: [],
 }
 
 class FakeViewQueryExecutor<
@@ -182,7 +187,7 @@ describe('certified-network feed config', () => {
 
     await feed.loadPage({
       viewerDid,
-      params: emptyParams,
+      params: emptyCertifiedParams,
       limit: 5,
     })
 
@@ -349,7 +354,7 @@ describe('certified-network feed config', () => {
 
     const firstPage = await feed.loadPage({
       viewerDid,
-      params: emptyParams,
+      params: emptyCertifiedParams,
       limit: 1,
     })
     expect(firstPage.rows).toHaveLength(1)
@@ -365,7 +370,7 @@ describe('certified-network feed config', () => {
 
     const secondPage = await feed.loadPage({
       viewerDid,
-      params: emptyParams,
+      params: emptyCertifiedParams,
       limit: 1,
       cursor: firstPage.cursor,
     })
@@ -399,7 +404,7 @@ describe('certified-network feed config', () => {
     await expect(
       feed.loadPage({
         viewerDid,
-        params: emptyParams,
+        params: emptyCertifiedParams,
         limit: 1,
         cursor: wrongCursor,
       }),
@@ -419,7 +424,11 @@ describe('certified-network feed config', () => {
       [],
     )
     await expect(
-      overflowing.loadPage({ viewerDid, params: emptyParams, limit: 1 }),
+      overflowing.loadPage({
+        viewerDid,
+        params: emptyCertifiedParams,
+        limit: 1,
+      }),
     ).rejects.toThrow('returned 3 rows after requesting at most 2')
   })
 })
@@ -458,7 +467,6 @@ describe('following-activity feed config', () => {
       params: {
         kinds: ['update'],
         actorDid: viewerDid,
-        trustedEvaluators: [],
       },
       limit: 5,
     })
@@ -615,7 +623,7 @@ describe('following-activity feed config', () => {
 
     const firstPage = await feed.loadPage({
       viewerDid,
-      params: emptyParams,
+      params: emptyFollowingParams,
       limit: 1,
     })
     if (firstPage.cursor === undefined) throw new Error('Expected a cursor')
@@ -629,7 +637,7 @@ describe('following-activity feed config', () => {
 
     const secondPage = await feed.loadPage({
       viewerDid,
-      params: emptyParams,
+      params: emptyFollowingParams,
       limit: 1,
       cursor: firstPage.cursor,
     })
@@ -652,7 +660,7 @@ describe('following-activity feed config', () => {
     await expect(
       feed.loadPage({
         viewerDid,
-        params: emptyParams,
+        params: emptyFollowingParams,
         limit: 1,
         cursor: wrongCursor,
       }),

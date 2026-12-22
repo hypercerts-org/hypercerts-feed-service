@@ -34,9 +34,9 @@ import {
   CERTIFIED_NETWORK_PARAMS_TYPE,
 } from '../views/certified-network/config.js'
 import {
-  MAEARTH_FOLLOWING_FEED_ID,
-  MAEARTH_FOLLOWING_PARAMS_TYPE,
-} from '../views/maearth-following/config.js'
+  FOLLOWING_ACTIVITY_FEED_ID,
+  FOLLOWING_ACTIVITY_PARAMS_TYPE,
+} from '../views/following-activity/config.js'
 
 const issuerDid = 'did:plc:ar7c4by46qjdydhdevvrndac'
 const otherDid = 'did:plc:ewvi7nxzyoun6zhxrhs64oiz'
@@ -488,7 +488,7 @@ describe('view procedure wrapper params, limits, cursors, and output', () => {
       router,
       certifiedBody({
         viewerDid: issuerDid,
-        params: { $type: MAEARTH_FOLLOWING_PARAMS_TYPE },
+        params: { $type: FOLLOWING_ACTIVITY_PARAMS_TYPE },
       }),
     )
     const wrongTypeBody = await expectErrorBody(wrongType, 'InvalidRequest')
@@ -592,9 +592,9 @@ describe('view procedure wrapper params, limits, cursors, and output', () => {
       }),
     )
     expect(evaluatorsPass.status).toBe(200)
-    expect(
-      executions.at(-1)?.resolved.request.params.trustedEvaluators,
-    ).toHaveLength(64)
+    expect(executions.at(-1)?.resolved.request.params).toMatchObject({
+      trustedEvaluators: sixtyFourEvaluators,
+    })
 
     const evaluatorsFail = await skeletonPost(
       router,
@@ -615,10 +615,10 @@ describe('view procedure wrapper params, limits, cursors, and output', () => {
     expect(evaluatorsFailBody.message).toContain('maximum of 64')
 
     const badActorDid = await skeletonPost(router, {
-      feedId: MAEARTH_FOLLOWING_FEED_ID,
+      feedId: FOLLOWING_ACTIVITY_FEED_ID,
       viewerDid: issuerDid,
       params: {
-        $type: MAEARTH_FOLLOWING_PARAMS_TYPE,
+        $type: FOLLOWING_ACTIVITY_PARAMS_TYPE,
         actorDid: 'not-a-did',
       },
     })
