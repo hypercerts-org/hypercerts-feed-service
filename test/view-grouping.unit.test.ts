@@ -1,3 +1,4 @@
+import type { AtUriString, CidString, DidString } from '@atproto/lex'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -24,11 +25,11 @@ const projectUri = 'at://did:plc:project01/org.hypercerts.collection/project01'
 const recordCid = 'bafyreia3tbsfxe3cc75xrxyyn6qc42oupi73fxiox76prlyi5bpx7hr72u'
 const otherCid = 'bafyreie5737gdxlw5i64vzichcalba3z2v5n6icifvx5xytvske7mr3hpm'
 
-const account = (did: string): ViewPartyRef => ({
+const account = (did: DidString): ViewPartyRef => ({
   $type: 'org.hypercerts.view.defs#accountRef',
   did,
 })
-const record = (uri: string, cid?: string): ViewPartyRef => ({
+const record = (uri: AtUriString, cid?: CidString): ViewPartyRef => ({
   $type: 'org.hypercerts.view.defs#recordRef',
   uri,
   ...(cid === undefined ? {} : { cid }),

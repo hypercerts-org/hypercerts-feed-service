@@ -48,13 +48,19 @@ const scanAwardUri = (index) =>
 const scanHour11CreatedAt = (index) =>
   new Date(Date.UTC(2024, 6, 21, 11, 59, 59, 999) - index).toISOString()
 const scanSortAt = (index) => scanHour11CreatedAt(index).replace(/Z$/, '000Z')
+const likerA = `did:web:smoke-liker-a-${suffix}.example`
+const likerB = `did:web:smoke-liker-b-${suffix}.example`
+const commenter = `did:web:smoke-commenter-${suffix}.example`
+const reposterA = `did:web:smoke-reposter-a-${suffix}.example`
+const missingAttachment = `at://${author}/org.hypercerts.context.attachment/missing-${suffix}`
 const accountRef = (did) => ({
   $type: 'org.hypercerts.view.defs#accountRef',
   did,
 })
-const recordRef = (uri) => ({
+const recordRef = (uri, recordCid) => ({
   $type: 'org.hypercerts.view.defs#recordRef',
   uri,
+  ...(recordCid === undefined ? {} : { cid: recordCid }),
 })
 const sameMembers = (actual, expected) =>
   JSON.stringify(actual) === JSON.stringify(expected)
@@ -124,6 +130,13 @@ const seedRecord = async (
   return uri
 }
 
+const seedRef = async (pool, sourceUri, targetUri, collection) => {
+  await pool.query(
+    'INSERT INTO happyview_record_refs (source_uri, target_uri, collection) VALUES ($1, $2, $3)',
+    [sourceUri, targetUri, collection],
+  )
+}
+
 const seedRecordBatch = async (pool, seededUris, entries) => {
   const chunkSize = 500
   for (let offset = 0; offset < entries.length; offset += chunkSize) {
@@ -186,6 +199,14 @@ const seedDatabase = async (pool) => {
       exp text,
       PRIMARY KEY (src, uri, val)
     );
+    CREATE TABLE IF NOT EXISTS happyview_record_refs (
+      source_uri text NOT NULL,
+      target_uri text NOT NULL,
+      collection text NOT NULL,
+      PRIMARY KEY (source_uri, target_uri)
+    );
+    CREATE INDEX IF NOT EXISTS happyview_record_refs_target_idx
+      ON happyview_record_refs (target_uri, collection);
   `)
 
   const seededUris = []
@@ -385,6 +406,119 @@ const seedDatabase = async (pool) => {
     { subject: targetDid },
     '2024-07-21T07:00:00Z',
   )
+
+  const like1 = await seedRecord(
+    pool,
+    seededUris,
+    likerA,
+    'app.certified.feed.like',
+    `like-1-${suffix}`,
+    {
+      subject: { uri: update, cid },
+      via: { uri: collection, cid },
+    },
+  )
+  await seedRef(pool, like1, update, 'app.certified.feed.like')
+  await seedRef(pool, like1, collection, 'app.certified.feed.like')
+  const like2 = await seedRecord(
+    pool,
+    seededUris,
+    likerA,
+    'app.certified.feed.like',
+    `like-2-${suffix}`,
+    { subject: { uri: update, cid } },
+  )
+  await seedRef(pool, like2, update, 'app.certified.feed.like')
+  const like3 = await seedRecord(
+    pool,
+    seededUris,
+    likerB,
+    'app.certified.feed.like',
+    `like-3-${suffix}`,
+    { subject: { uri: update, cid } },
+  )
+  await seedRef(pool, like3, update, 'app.certified.feed.like')
+  const repostA = await seedRecord(
+    pool,
+    seededUris,
+    reposterA,
+    'app.certified.feed.repost',
+    `repost-a-${suffix}`,
+    { subject: { uri: update, cid } },
+  )
+  await seedRef(pool, repostA, update, 'app.certified.feed.repost')
+  const repostA2 = await seedRecord(
+    pool,
+    seededUris,
+    reposterA,
+    'app.certified.feed.repost',
+    `repost-a2-${suffix}`,
+    { subject: { uri: update, cid } },
+  )
+  await seedRef(pool, repostA2, update, 'app.certified.feed.repost')
+  const repostAuthor = await seedRecord(
+    pool,
+    seededUris,
+    author,
+    'app.certified.feed.repost',
+    `repost-author-${suffix}`,
+    { subject: { uri: update, cid } },
+  )
+  await seedRef(pool, repostAuthor, update, 'app.certified.feed.repost')
+  const repostMissing = await seedRecord(
+    pool,
+    seededUris,
+    author,
+    'app.certified.feed.repost',
+    `repost-missing-${suffix}`,
+    { subject: { uri: missingAttachment, cid } },
+  )
+  await seedRef(
+    pool,
+    repostMissing,
+    missingAttachment,
+    'app.certified.feed.repost',
+  )
+  const comment1 = await seedRecord(
+    pool,
+    seededUris,
+    commenter,
+    'org.hypercerts.context.attachment',
+    `comment-1-${suffix}`,
+    {
+      contentType: 'comment',
+      subjects: [
+        { uri: update, cid },
+        { uri: update, cid },
+      ],
+    },
+  )
+  await seedRef(pool, comment1, update, 'org.hypercerts.context.attachment')
+  const comment2 = await seedRecord(
+    pool,
+    seededUris,
+    commenter,
+    'org.hypercerts.context.attachment',
+    `comment-2-${suffix}`,
+    {
+      contentType: 'comment',
+      subjects: [{ uri: update, cid }],
+    },
+  )
+  await seedRef(pool, comment2, update, 'org.hypercerts.context.attachment')
+  const reply = await seedRecord(
+    pool,
+    seededUris,
+    commenter,
+    'org.hypercerts.context.attachment',
+    `reply-${suffix}`,
+    {
+      contentType: 'comment',
+      subjects: [{ uri: comment1, cid }],
+    },
+  )
+  await seedRef(pool, reply, comment1, 'org.hypercerts.context.attachment')
+
   await seedRecord(
     pool,
     seededUris,
@@ -436,7 +570,14 @@ const seedDatabase = async (pool) => {
     })),
   )
 
-  return { activity, collection, update, seededUris }
+  return {
+    activity,
+    collection,
+    update,
+    repostAuthor,
+    repostMissing,
+    seededUris,
+  }
 }
 
 const reservePort = async () => {
@@ -919,6 +1060,7 @@ const assertFollowingActivityFeed = async (
   baseUrl,
   feedSchema,
   followingParams,
+  seeded,
 ) => {
   const following = await callHttp(
     baseUrl,
@@ -938,13 +1080,102 @@ const assertFollowingActivityFeed = async (
       following.body.feed[0].kind === 'update',
     'following-activity must return the seeded update row',
   )
+  const updateRecord = following.body.records.find(
+    (record) => record.uri === seeded.update,
+  )
   assert(
-    following.body.records.some(
-      (record) =>
-        record.$type === 'org.hypercerts.view.defs#updateRecordView' &&
-        record.title === 'Smoke update',
+    updateRecord?.$type === 'org.hypercerts.view.defs#engagementView' &&
+      updateRecord.cid === cid &&
+      updateRecord.likeCount === 2 &&
+      updateRecord.repostCount === 2 &&
+      updateRecord.replyCount === 2,
+    'following-activity must emit engagementView counts for the update record',
+  )
+  const collectionRecord = following.body.records.find(
+    (record) => record.uri === seeded.collection,
+  )
+  assert(
+    collectionRecord?.$type === 'org.hypercerts.view.defs#engagementView' &&
+      collectionRecord.likeCount === 0 &&
+      collectionRecord.repostCount === 0 &&
+      collectionRecord.replyCount === 0,
+    'engagementView must ignore unrelated via refs and report zero counts',
+  )
+  assert(
+    following.body.records.every(
+      (record) => record.$type === 'org.hypercerts.view.defs#engagementView',
     ),
-    'following-activity must hydrate the updateRecordView',
+    'following-activity records must use engagementView when counts are available',
+  )
+  assert(
+    !JSON.stringify(following.body.feed).includes('likeCount') &&
+      !JSON.stringify(following.body.feed).includes('replyCount'),
+    'feed rows must not carry engagement counts',
+  )
+}
+
+const assertFollowingRepostEngagement = async (baseUrl, feedSchema, seeded) => {
+  const repostRequest = {
+    feedId: 'following-activity',
+    viewerDid: viewer,
+    params: { $type: followingParamsType, kinds: ['repost'] },
+  }
+  const repostFeed = await callHttp(
+    baseUrl,
+    'getFeed following-activity repost engagementView',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeed',
+    repostRequest,
+  )
+  assert(
+    repostFeed.status === 200,
+    'following-activity repost getFeed must return 200',
+  )
+  validateBody(feedSchema, 'getFeed following-activity repost', repostFeed.body)
+  const repostItem = repostFeed.body.feed.find(
+    (row) => row.uri === seeded.repostAuthor,
+  )
+  assert(
+    repostItem?.$type === 'org.hypercerts.view.defs#itemView' &&
+      repostItem.kind === 'repost' &&
+      sameMembers(repostItem.subject, recordRef(seeded.update, cid)),
+    'repost item must carry the subject recordRef to the original update',
+  )
+  assert(
+    repostFeed.body.feed.some((row) => row.uri === seeded.repostMissing),
+    'repost feed must include the missing-target repost item',
+  )
+  const repostRecords = new Map(
+    repostFeed.body.records.map((record) => [record.uri, record]),
+  )
+  assert(
+    repostRecords.size === repostFeed.body.records.length,
+    'engagement records must contain one view per URI',
+  )
+  const reuseUpdate = repostRecords.get(seeded.update)
+  assert(
+    reuseUpdate?.$type === 'org.hypercerts.view.defs#engagementView' &&
+      reuseUpdate.likeCount === 2 &&
+      reuseUpdate.repostCount === 2 &&
+      reuseUpdate.replyCount === 2,
+    'repost subject must reuse the original update engagement counts',
+  )
+  const repostOwn = repostRecords.get(seeded.repostAuthor)
+  assert(
+    repostOwn?.$type === 'org.hypercerts.view.defs#engagementView' &&
+      repostOwn.likeCount === 0 &&
+      repostOwn.repostCount === 0 &&
+      repostOwn.replyCount === 0,
+    'repost record view must report zero counts when no refs match',
+  )
+  const missingRecord = repostRecords.get(missingAttachment)
+  assert(
+    missingRecord?.$type === 'org.hypercerts.view.defs#engagementView' &&
+      missingRecord.cid === cid &&
+      missingRecord.likeCount === 0 &&
+      missingRecord.repostCount === 1 &&
+      missingRecord.replyCount === 0,
+    'missing record row must emit engagementView with current counts and fallback cid',
   )
 }
 
@@ -987,10 +1218,13 @@ const assertProjectFollowPage1 = (body, seeded) => {
   )
   assert(
     body.records.length === 1 &&
-      body.records[0].$type === 'org.hypercerts.view.defs#recordViewBasic' &&
+      body.records[0].$type === 'org.hypercerts.view.defs#engagementView' &&
       body.records[0].uri === seeded.collection &&
-      body.records[0].cid === cid,
-    'project-follow page 1 must hydrate only the emitted project record',
+      body.records[0].cid === cid &&
+      body.records[0].likeCount === 0 &&
+      body.records[0].repostCount === 0 &&
+      body.records[0].replyCount === 0,
+    'project-follow page 1 must hydrate only the emitted project record with zero engagement counts',
   )
 }
 
@@ -1535,7 +1769,9 @@ const main = async () => {
       server.baseUrl,
       feedSchema,
       followingParams,
+      seeded,
     )
+    await assertFollowingRepostEngagement(server.baseUrl, feedSchema, seeded)
     await assertFollowingProjectFollow(
       server.baseUrl,
       feedSchema,
@@ -1562,6 +1798,14 @@ const main = async () => {
       await stopServer(server.child)
     }
     if (seededUris.length > 0) {
+      try {
+        await pool.query(
+          'DELETE FROM happyview_record_refs WHERE source_uri = ANY($1::text[])',
+          [seededUris],
+        )
+      } catch {
+        // Best-effort cleanup on the disposable smoke database.
+      }
       try {
         await pool.query(
           'DELETE FROM happyview_records WHERE uri = ANY($1::text[])',

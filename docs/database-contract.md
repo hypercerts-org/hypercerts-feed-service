@@ -27,26 +27,32 @@ happyview_labels.uri            text
 happyview_labels.val            text
 happyview_labels.cts            text (timestamp text)
 happyview_labels.exp            text, nullable (timestamp text)
+
+happyview_record_refs.source_uri text, references happyview_records.uri
+happyview_record_refs.target_uri text
+happyview_record_refs.collection text (source record collection)
 ```
 
-`happyview_labels` has a primary key on `(src, uri, val)`. The feed does not read an `actor` table. Record reads use `uri`, `did`, `collection`, `record`, `cid`, and `indexed_at`; `created_at` is HappyView's database-ingestion timestamp and is not a feed timestamp. The integration fixture uses `rkey` and supplies a TEXT `created_at` value because the migration removes its default.
+`happyview_labels` has a primary key on `(src, uri, val)`. `happyview_record_refs` has a primary key on `(source_uri, target_uri)`, a foreign key from `source_uri` to `happyview_records.uri` with `ON DELETE CASCADE`, and an index on `(target_uri, collection)`. HappyView fills one row for every `at://` string found anywhere in a source record: `source_uri` is the referencing record, `collection` is that source record's collection, and `target_uri` is the referenced URI. It is current state, rewritten when a source record changes and removed through the cascade when a source record is deleted. A refs row therefore proves only that the source record mentions the target URI somewhere, not why.
+
+The feed does not read an `actor` table. Record reads use `uri`, `did`, `collection`, `record`, `cid`, and `indexed_at`; `created_at` is HappyView's database-ingestion timestamp and is not a feed timestamp. The integration fixture uses `rkey` and supplies a TEXT `created_at` value because the migration removes its default.
 
 The adapter expects HappyView's prefixed table names. Migration `20260318000000_uuid_to_text.sql` converts record JSON and the relevant timestamps to TEXT. `20260325000000_text_to_timestamptz.sql` is explicitly a no-op; later migrations add an index or rename the tables to `happyview_records` and `happyview_labels` without restoring native types. This repository must not apply those migrations, create compatibility views, or write to the production database.
 
 ## Read-only access
 
-Use a dedicated role with `SELECT` only on the two runtime tables. `default_transaction_read_only=on` is defense in depth, not a replacement for grants.
+Use a dedicated role with `SELECT` only on the three runtime tables. `default_transaction_read_only=on` is defense in depth, not a replacement for grants.
 
 ```sql
 CREATE ROLE hypercerts_feed_reader LOGIN PASSWORD '<managed-secret>';
 GRANT CONNECT ON DATABASE happyview TO hypercerts_feed_reader;
 GRANT USAGE ON SCHEMA public TO hypercerts_feed_reader;
-GRANT SELECT ON TABLE public.happyview_records, public.happyview_labels
+GRANT SELECT ON TABLE public.happyview_records, public.happyview_labels, public.happyview_record_refs
   TO hypercerts_feed_reader;
 ALTER ROLE hypercerts_feed_reader SET default_transaction_read_only = on;
 ```
 
-Before configuring `DATABASE_URL`, verify using that login that it can connect, select both tables, and reports a read-only session. Keep the database private to the service network.
+Before configuring `DATABASE_URL`, verify using that login that it can connect, select all three tables, and reports a read-only session. Keep the database private to the service network.
 
 ## Feed records and identity
 
@@ -74,7 +80,7 @@ Hydration makes one later batch query for the current `app.certified.actor.profi
 
 ## Query ownership and page semantics
 
-`src/feed/feed-query.sql` owns one parameterized statement for both skeleton and hydrated pages. `src/feed/query.ts` owns the fixed bind order, row mapping, cursor codec, and exact-source invariants. `src/feed/registry.ts` and `src/feed/sql-feed.ts` own dispatch and shared SQL-feed execution policy.
+The legacy Hypercerts feed owns one parameterized statement in `src/feed/feed-query.sql` for both skeleton and hydrated pages. `src/feed/query.ts` owns the fixed bind order, row mapping, cursor codec, and exact-source invariants. `src/feed/registry.ts` and `src/feed/sql-feed.ts` own dispatch and shared SQL-feed execution policy.
 
 The statement performs these steps:
 
@@ -91,6 +97,19 @@ The statement performs these steps:
 Every caller-controlled SQL value is bound. TEXT-backed JSON is decoded only in per-consumer guarded projections; no whole-table JSON conversion is materialized, and source text is not carried through candidate sorting. Metadata and source-aware pages execute the same statement once; the final source join retrieves raw source text after pagination, so selection and source retrieval share one PostgreSQL statement snapshot. The adapter decodes only those selected source values; malformed source JSON is treated as invalid and hydration omits it without refilling the page. A missing or mismatched source join is an internal invariant failure.
 
 Skeleton pages expose URI-only subjects. Hydrated pages validate the selected source values, omit invalid values without refilling the page, and preserve the cursor for the selected source page. With at least one valid source, hydration performs one identity batch regardless of page size. Source JSON, CIDs, internal timestamps, and redundant actor DIDs are not returned.
+
+## View feeds and following-activity engagement counts
+
+The view feeds under `views/<feed>/query.sql` own their selection and fixed bind order; `views/<feed>/config.ts` owns parsing, row mapping, grouping, and record-view configuration. `src/views/sql-feed.ts` owns shared cursor, grouping, and execution policy; `src/views/registry.ts` owns dispatch; `src/views/service.ts` owns hydration orchestration.
+
+`getFeedSkeleton` executes the feed selection statement once and performs no hydration. `getFeed` executes that selection once and adds at most two hydration batches, independent of page size: one actor batch for the requested DIDs (`src/views/actor-reader.ts`) and one record batch for the requested URIs (`src/views/record-reader.ts`). A feed may supply `hydrateRecords` in its config to replace the generic record batch with one feed-owned batch that reads both current records and any extra data its custom record views need. `following-activity` supplies that hook (`views/following-activity/engagement-reader.ts`), reading records and `happyview_record_refs` engagement counts in one statement, and validates its engagement view against the generated `org.hypercerts.view.defs#engagementView` schema. If the feed hydrator fails, the service falls back to the generic record reader for the page and skips custom record views. Empty or all-invalid pages skip hydration. Hydration resolves only refs emitted in final rows and capped group arrays.
+
+Following-activity engagement counts are current state at response time, not a snapshot or history. The combined query starts from `happyview_record_refs` using the requested target URIs and static collection literals (`app.certified.feed.like`, `app.certified.feed.repost`, `org.hypercerts.context.attachment`), then joins current `happyview_records` sources. Because HappyView records every `at://` string found anywhere in a source record, the query re-checks the defining field before counting:
+
+- **Likes and reposts** count distinct source account DIDs (`happyview_records.did`) whose current record in the matching collection has `subject.uri` equal to the target URI. Unrelated `via` or other refs do not inflate counts.
+- **Replies** count distinct source comment record URIs in `org.hypercerts.context.attachment` whose JSON `contentType` is `'comment'` and whose `subjects` array contains an object whose `uri` equals the target URI. Every matching direct comment counts, not distinct authors, so two comments from the same author count twice and a comment listing the target twice counts once. Replies to replies list the parent comment URI rather than the original URI and are excluded from the original count.
+- **Malformed JSON** is guarded with `pg_input_is_valid(source.record, 'jsonb')` before casting and behaves as absent. A source row missing from `happyview_records` contributes no count; a requested target record missing from `happyview_records` still gets an `engagementView` whose counts come from current refs when the query succeeds (a count is zero only when no matching ref exists), with only `cid` falling back to the ref/requested CID.
+- **Completeness and fallback.** Counts are only as complete as HappyView's `happyview_record_refs` projection; a source record whose refs were not written is not counted. A successful count batch returns an explicit count for every requested target URI, using `0` when no refs match. If a count is unavailable or the combined query fails, the page omits counts and falls back to configured shared record views rather than failing.
 
 ## Experimental MaEarth selection
 
@@ -163,4 +182,4 @@ The command requires `psql`, checks PostgreSQL 16+ and the table columns used by
 
 ## Performance ownership
 
-Before production traffic, measure the query against production-shaped data with `EXPLAIN (ANALYZE, BUFFERS)` for small and large follow scopes, evaluator expansion, organization-quality filtering, and both metadata and source-aware modes. Verify that the source JSON join remains after pagination and that the identity query stays bounded to requested DIDs. HappyView owns indexes and query-plan changes; do not add migrations or indexes from this repository.
+Before production traffic, measure the query against production-shaped data with `EXPLAIN (ANALYZE, BUFFERS)` for small and large follow scopes, evaluator expansion, organization-quality filtering, and both metadata and source-aware modes. For the view feeds, measure selection and the combined record/engagement batch, verifying that the count query uses the `happyview_record_refs` `(target_uri, collection)` index and that hydration batches stay bounded to requested DIDs/URIs. Verify that the legacy source JSON join remains after pagination and that the identity query stays bounded to requested DIDs. HappyView owns indexes and query-plan changes; do not add migrations or indexes from this repository.

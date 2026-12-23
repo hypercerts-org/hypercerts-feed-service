@@ -39,6 +39,21 @@ export interface ViewRecordReader {
 const isRecordObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** Builds a current record context from one HappyView row when its JSON is a valid object. */
+export const toViewRecordContext = (
+  uri: string,
+  cid: unknown,
+  collection: unknown,
+  record: unknown,
+): ViewRecordContext | undefined => {
+  if (typeof cid !== 'string' || typeof collection !== 'string') {
+    return undefined
+  }
+  const parsed = parseJsonRecord(record)
+  if (!isRecordObject(parsed)) return undefined
+  return { uri, cid, collection, record: parsed }
+}
+
 /** Reads current records for requested URIs in one batch. */
 export class PostgresViewRecordReader implements ViewRecordReader {
   constructor(private readonly database: ViewRecordQueryExecutor) {}
@@ -65,14 +80,14 @@ export class PostgresViewRecordReader implements ViewRecordReader {
         )
       }
       seenUris.add(row.uri)
-      const record = parseJsonRecord(row.record)
-      if (!isRecordObject(record)) continue
-      contexts.set(row.uri, {
-        uri: row.uri,
-        cid: row.cid,
-        collection: row.collection,
-        record,
-      })
+      const context = toViewRecordContext(
+        row.uri,
+        row.cid,
+        row.collection,
+        row.record,
+      )
+      if (context === undefined) continue
+      contexts.set(row.uri, context)
     }
     return contexts
   }

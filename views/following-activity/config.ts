@@ -14,6 +14,7 @@ import {
   recordRef,
   validCid,
   validDatetime,
+  validDid,
 } from '../../src/views/refs.js'
 import {
   defineSqlViewFeed,
@@ -30,6 +31,8 @@ import type {
   ViewPartyRef,
   ViewRecordViewsConfig,
 } from '../../src/views/types.js'
+import { PostgresViewEngagementReader } from './engagement-reader.js'
+import { FOLLOWING_ACTIVITY_ENGAGEMENT_VIEW } from './engagement-view.js'
 
 export const FOLLOWING_ACTIVITY_FEED_ID = 'following-activity' as const
 export const FOLLOWING_ACTIVITY_PARAMS_TYPE =
@@ -83,9 +86,10 @@ const metadataInvariantError = (): Error =>
 export const mapFollowingActivityViewRow = (
   row: FollowingActivityViewQueryRow,
 ): ViewFeedRow => {
+  const actorDid = validDid(row.actor_did)
   if (
     typeof row.uri !== 'string' ||
-    typeof row.actor_did !== 'string' ||
+    actorDid === undefined ||
     typeof row.sort_value !== 'string' ||
     typeof row.kind !== 'string' ||
     !isFollowingActivityKind(row.kind)
@@ -112,7 +116,7 @@ export const mapFollowingActivityViewRow = (
   return {
     uri: row.uri,
     ...(cid === undefined ? {} : { cid }),
-    actorDid: row.actor_did,
+    actorDid,
     kind,
     sortAt: row.sort_value,
     ...(createdAt === undefined ? {} : { createdAt }),
@@ -167,7 +171,7 @@ export const FOLLOWING_ACTIVITY_GROUPING: ViewGroupingConfig = {
 
 const RECORD_VIEWS: ViewRecordViewsConfig = {
   shared: ['recordViewBasic', 'updateRecordView'],
-  custom: ['org.hypercerts.view.defs#engagementView'],
+  custom: [FOLLOWING_ACTIVITY_ENGAGEMENT_VIEW.$type],
 }
 
 /**
@@ -179,34 +183,38 @@ const RECORD_VIEWS: ViewRecordViewsConfig = {
 export const createFollowingActivityFeed = (
   runtime: ViewSqlRuntime<FollowingActivityViewQueryRow>,
   grouping: ViewGroupingConfig = FOLLOWING_ACTIVITY_GROUPING,
-): ViewFeedConfig<FollowingActivityViewParams> =>
-  defineSqlViewFeed<FollowingActivityViewQueryRow, FollowingActivityViewParams>(
-    runtime,
-    {
-      id: FOLLOWING_ACTIVITY_FEED_ID,
-      description:
-        'Viewer-scoped Following activity feed over current Certified follows, project follows, and reposts.',
-      requiresViewer: true,
-      paramsType: FOLLOWING_ACTIVITY_PARAMS_TYPE,
-      acceptedParams: ACCEPTED_PARAMS,
-      supportedKinds: FOLLOWING_ACTIVITY_KINDS,
-      defaultLimit: 20,
-      maxLimit: 50,
-      grouping,
-      recordViews: RECORD_VIEWS,
-      parseParams: parseFollowingActivityParams,
-      sql: FOLLOWING_ACTIVITY_QUERY,
-      bind: ({ request, cursor, fetchLimit }) => [
-        request.viewerDid ?? null,
-        request.params.actorDid ?? null,
-        request.params.kinds,
-        cursor?.value ?? null,
-        cursor?.uri ?? null,
-        fetchLimit,
-      ],
-      mapRow: mapFollowingActivityViewRow,
-    },
-  )
+): ViewFeedConfig<FollowingActivityViewParams> => {
+  const engagement = new PostgresViewEngagementReader(runtime.database)
+  return defineSqlViewFeed<
+    FollowingActivityViewQueryRow,
+    FollowingActivityViewParams
+  >(runtime, {
+    id: FOLLOWING_ACTIVITY_FEED_ID,
+    description:
+      'Viewer-scoped Following activity feed over current Certified follows, project follows, and reposts.',
+    requiresViewer: true,
+    paramsType: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+    acceptedParams: ACCEPTED_PARAMS,
+    supportedKinds: FOLLOWING_ACTIVITY_KINDS,
+    defaultLimit: 20,
+    maxLimit: 50,
+    grouping,
+    recordViews: RECORD_VIEWS,
+    customRecordViews: [FOLLOWING_ACTIVITY_ENGAGEMENT_VIEW],
+    hydrateRecords: (uris) => engagement.getByUris(uris),
+    parseParams: parseFollowingActivityParams,
+    sql: FOLLOWING_ACTIVITY_QUERY,
+    bind: ({ request, cursor, fetchLimit }) => [
+      request.viewerDid ?? null,
+      request.params.actorDid ?? null,
+      request.params.kinds,
+      cursor?.value ?? null,
+      cursor?.uri ?? null,
+      fetchLimit,
+    ],
+    mapRow: mapFollowingActivityViewRow,
+  })
+}
 
 /** Uniform factory entry point used by the generated production view feed registry. */
 export const createViewFeed = (

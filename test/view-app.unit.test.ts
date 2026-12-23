@@ -15,6 +15,7 @@ import type { HydratedFeedReader } from '../src/hydration/service.js'
 import { $output as skeletonOutput } from '../src/lexicons/org/hypercerts/view/getFeedSkeleton.js'
 import { $output as feedOutput } from '../src/lexicons/org/hypercerts/view/getFeed.js'
 import { Metrics } from '../src/metrics.js'
+import { engagementView } from '../src/lexicons/org/hypercerts/view/defs.js'
 import type { ViewActorReader } from '../src/views/actor-reader.js'
 import type { ViewRecordReader } from '../src/views/record-reader.js'
 import { ViewFeedRegistry } from '../src/views/registry.js'
@@ -36,6 +37,8 @@ import {
 import {
   FOLLOWING_ACTIVITY_FEED_ID,
   FOLLOWING_ACTIVITY_PARAMS_TYPE,
+  createFollowingActivityFeed,
+  type FollowingActivityViewQueryRow,
 } from '../views/following-activity/config.js'
 
 const viewerDid = 'did:plc:ar7c4by46qjdydhdevvrndac'
@@ -387,6 +390,98 @@ describe('view HTTP routes', () => {
       ],
     })
     expect('cursor' in rawBody).toBe(false)
+  })
+
+  it('serves following-activity engagementView records over HTTP with one combined hydration batch', async () => {
+    const selectionCalls: (readonly unknown[])[] = []
+    const baseFeed = createFollowingActivityFeed({
+      database: {
+        query: (_text: string, values: readonly unknown[] = []) => {
+          selectionCalls.push(values)
+          return Promise.resolve({
+            rows: [
+              {
+                uri,
+                cid,
+                actor_did: actorDid,
+                kind: 'update',
+                sort_value: sortValue,
+                created_at: createdAt,
+                reposted_post_uri: null,
+                repost_subject_cid: null,
+                followed_project_uri: null,
+                followed_did: null,
+                context_uri: null,
+              } satisfies FollowingActivityViewQueryRow,
+            ],
+          })
+        },
+      },
+    })
+    const actors = fakeActors()
+    const records = fakeRecords()
+    const hydrationCalls: (readonly string[])[] = []
+    const feed: ViewFeedConfig = {
+      ...baseFeed,
+      hydrateRecords: (uris) => {
+        hydrationCalls.push(uris)
+        return Promise.resolve({
+          records: new Map(),
+          custom: new Map(
+            uris.map((recordUri) => [
+              recordUri,
+              { likeCount: 2, repostCount: 0, replyCount: 1 },
+            ]),
+          ),
+        })
+      },
+    }
+    const { app } = buildViewApp({
+      feed,
+      actors,
+      records,
+    })
+
+    const response = await app.fetch(
+      post(
+        hydratedPath,
+        JSON.stringify({
+          feedId: FOLLOWING_ACTIVITY_FEED_ID,
+          viewerDid,
+          params: {
+            $type: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+            kinds: ['update'],
+          },
+        }),
+      ),
+    )
+    const rawBody: unknown = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(selectionCalls).toHaveLength(1)
+    expect(actors.calls).toEqual([[actorDid]])
+    expect(hydrationCalls).toEqual([[uri]])
+    expect(records.calls).toEqual([])
+    expect(() => feedOutput.schema.parse(rawBody)).not.toThrow()
+    expect(rawBody).toMatchObject({
+      feed: [
+        {
+          $type: 'org.hypercerts.view.defs#itemView',
+          uri,
+          kind: 'update',
+        },
+      ],
+      records: [
+        {
+          $type: engagementView.$type,
+          uri,
+          cid,
+          likeCount: 2,
+          repostCount: 0,
+          replyCount: 1,
+        },
+      ],
+    })
   })
 
   it('serves identical grouped rows over HTTP and hydrates only capped group refs', async () => {

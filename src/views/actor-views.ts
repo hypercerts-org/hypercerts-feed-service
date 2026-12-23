@@ -1,4 +1,9 @@
-import { graphemeLen, utf8Len } from '@atproto/lex'
+import {
+  graphemeLen,
+  utf8Len,
+  type DidString,
+  type UriString,
+} from '@atproto/lex'
 
 import {
   isMeaningfulCertifiedProfile,
@@ -7,7 +12,7 @@ import {
 } from '../hydration/validation.js'
 import type { ViewActorContext } from './actor-reader.js'
 import { validUri } from './refs.js'
-import type { ViewActorBasic } from './view-types.js'
+import type { ActorViewBasic } from '../lexicons/org/hypercerts/view/defs.js'
 
 const MAX_DISPLAY_NAME_BYTES = 640
 const MAX_DISPLAY_NAME_GRAPHEMES = 64
@@ -18,7 +23,7 @@ const fitsDisplayName = (value: string): boolean =>
 
 const profileAvatarUri = (
   profile: ValidatedCertifiedProfile,
-): string | undefined => {
+): UriString | undefined => {
   const avatar: unknown = profile.avatar
   if (
     typeof avatar !== 'object' ||
@@ -37,9 +42,9 @@ const profileAvatarUri = (
  * Handles are intentionally omitted because this service has no handle source.
  */
 export const buildActorViewBasic = (
-  did: string,
+  did: DidString,
   context: ViewActorContext | undefined,
-): ViewActorBasic => {
+): ActorViewBasic => {
   const isOrganization = context?.isOrganization ?? false
   const profile = validateCertifiedProfile(context?.certifiedProfile)
   if (profile === undefined || !isMeaningfulCertifiedProfile(profile)) {

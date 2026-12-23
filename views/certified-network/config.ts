@@ -19,6 +19,7 @@ import {
   recordRef,
   validCid,
   validDatetime,
+  validDid,
 } from '../../src/views/refs.js'
 import {
   defineSqlViewFeed,
@@ -91,9 +92,10 @@ const metadataInvariantError = (): Error =>
 export const mapCertifiedNetworkViewRow = (
   row: CertifiedNetworkViewQueryRow,
 ): ViewFeedRow => {
+  const actorDid = validDid(row.actor_did)
   if (
     typeof row.uri !== 'string' ||
-    typeof row.actor_did !== 'string' ||
+    actorDid === undefined ||
     typeof row.sort_value !== 'string' ||
     typeof row.kind !== 'string' ||
     !isCertifiedNetworkKind(row.kind)
@@ -118,7 +120,7 @@ export const mapCertifiedNetworkViewRow = (
   return {
     uri: row.uri,
     ...(cid === undefined ? {} : { cid }),
-    actorDid: row.actor_did,
+    actorDid,
     kind,
     sortAt: row.sort_value,
     ...(createdAt === undefined ? {} : { createdAt }),
