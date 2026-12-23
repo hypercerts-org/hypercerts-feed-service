@@ -65,9 +65,10 @@ valid_endorsement_awards AS NOT MATERIALIZED (
     END AS value
   ) AS award_json
   JOIN happyview_records AS definition
-    -- Match the exact definition version referenced by the award.
+    -- HappyView stores only the current definition at this URI. Match the
+    -- award's strong reference by URI so later definition edits do not drop
+    -- the endorsement; the current badgeType and allowedIssuers apply.
     ON definition.uri = award_json.value->'badge'->>'uri'
-   AND definition.cid = award_json.value->'badge'->>'cid'
    AND definition.collection = 'app.certified.badge.definition'
   CROSS JOIN LATERAL (
     SELECT CASE
@@ -151,8 +152,10 @@ valid_endorsement_awards AS NOT MATERIALIZED (
         ) AS response_time
         WHERE response.collection = 'app.certified.badge.response'
           AND response.did = award_json.value->timestamp_pattern.subject_key->>'did'
+          -- HappyView stores only the current award at this URI. Match the
+          -- response strong reference by URI so award edits do not orphan
+          -- responses whose stored badgeAward CID is stale.
           AND response_json.value->'badgeAward'->>'uri' = award.uri
-          AND response_json.value->'badgeAward'->>'cid' = award.cid
           AND response_json.value->>timestamp_pattern.response_key IS NOT NULL
           AND response_json.value->>timestamp_pattern.response_key <> ''
           AND response_time.effective_at IS NOT NULL
@@ -306,8 +309,10 @@ project_pairs AS (
     END
   ) WITH ORDINALITY AS item(value, ordinality)
   JOIN happyview_records AS activity
+    -- HappyView stores only the current activity at this URI. Match the
+    -- collection's strong reference by URI so later activity edits keep the
+    -- pairing; activity.cid below remains the current CID for output.
     ON activity.uri = item.value->'itemIdentifier'->>'uri'
-   AND activity.cid = item.value->'itemIdentifier'->>'cid'
    AND activity.collection = timestamp_pattern.activity_nsid
    AND activity.did = collection_record.did
   CROSS JOIN LATERAL (
@@ -445,7 +450,6 @@ eligible_records AS (
         SELECT 1
         FROM valid_endorsement_awards AS award
         WHERE award.uri = source.uri
-          AND award.cid = source.cid
       )
     )
 ),
@@ -538,7 +542,6 @@ classified_events AS (
   LEFT JOIN valid_endorsement_awards AS award
     ON source.collection = timestamp_pattern.award_nsid
    AND award.uri = source.uri
-   AND award.cid = source.cid
   LEFT JOIN project_pair_subjects AS pair
     ON source.collection = timestamp_pattern.collection_nsid
    AND pair.collection_uri = source.uri

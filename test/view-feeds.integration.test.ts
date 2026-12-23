@@ -31,6 +31,7 @@ if (connectionString === undefined || connectionString === '') {
 const pool = new Pool({ connectionString, max: 1, idleTimeoutMillis: 0 })
 const did = () => `did:web:${randomUUID()}.test`
 const cid = 'bafyreia3tbsfxe3cc75xrxyyn6qc42oupi73fxiox76prlyi5bpx7hr72u'
+const staleCid = 'bafyreia3tbsfxe3cc75xrxyyn6qc42oupi73fxiox76prlyi5bpx7hr72a'
 const certifiedFeed = createCertifiedNetworkFeed(
   {
     database: {
@@ -86,6 +87,7 @@ const seed = async (
 
 interface PageOptions {
   readonly kinds?: readonly ViewKind[]
+  readonly trustedEvaluators?: readonly string[]
   readonly actorDid?: string
   readonly limit?: number
   readonly cursor?: string
@@ -98,6 +100,9 @@ const loadPage = (
 ) => {
   const params = {
     kinds: options.kinds ?? [],
+    ...(options.trustedEvaluators === undefined
+      ? {}
+      : { trustedEvaluators: options.trustedEvaluators }),
     ...(options.actorDid === undefined ? {} : { actorDid: options.actorDid }),
   }
   return feed.loadPage({
@@ -348,6 +353,140 @@ describe('certified-network view query against Postgres', () => {
         ).toString('utf8'),
       ),
     ).toMatchObject({ feedId: CERTIFIED_NETWORK_FEED_ID })
+  })
+
+  it('expands evaluator scope when an award references a stale definition CID', async () => {
+    const viewer = did()
+    const evaluator = did()
+    const endorsed = did()
+    const definition = await seed(
+      evaluator,
+      'app.certified.badge.definition',
+      { badgeType: 'endorsement' },
+      { createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const award = await seed(
+      evaluator,
+      'app.certified.badge.award',
+      {
+        badge: { uri: definition, cid: staleCid },
+        subject: { $type: 'app.certified.defs#did', did: endorsed },
+      },
+      { createdAt: '2026-07-21T03:00:00Z' },
+    )
+    const endorsedActivity = await seed(
+      endorsed,
+      'org.hypercerts.claim.activity',
+      { title: 'Endorsed activity' },
+      { createdAt: '2026-07-21T04:00:00Z' },
+    )
+
+    const page = await loadPage(certifiedFeed, viewer, {
+      trustedEvaluators: [evaluator],
+    })
+    const items = itemEntries(page.rows)
+    expect(items.map((entry) => entry.row.uri)).toEqual([endorsedActivity])
+    expect(
+      page.rows.some(
+        (entry) => entry.type === 'item' && entry.row.uri === award,
+      ),
+    ).toBe(false)
+  })
+
+  it('pairs a collection with an activity referenced by a stale CID', async () => {
+    const viewer = did()
+    const author = did()
+    await seed(
+      viewer,
+      'app.certified.graph.follow',
+      { subject: author },
+      { createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const activity = await seed(
+      author,
+      'org.hypercerts.claim.activity',
+      { title: 'Edited activity' },
+      { createdAt: '2026-07-21T10:00:00Z' },
+    )
+    const collection = await seed(
+      author,
+      'org.hypercerts.collection',
+      {
+        title: 'Project',
+        items: [{ itemIdentifier: { uri: activity, cid: staleCid } }],
+      },
+      { createdAt: '2026-07-21T10:00:10Z' },
+    )
+
+    const page = await loadPage(certifiedFeed, viewer)
+    expect(page.rows).toEqual([
+      {
+        type: 'item',
+        row: {
+          uri: collection,
+          cid,
+          actorDid: author,
+          kind: 'project-with-cert',
+          sortAt: '2026-07-21T10:00:10.000000Z',
+          createdAt: '2026-07-21T10:00:10Z',
+          subject: {
+            $type: 'org.hypercerts.view.defs#recordRef',
+            uri: activity,
+            cid,
+          },
+        },
+      },
+    ])
+  })
+
+  it('honors an award response whose badgeAward CID is stale', async () => {
+    const viewer = did()
+    const evaluator = did()
+    const subject = did()
+    await seed(
+      viewer,
+      'app.certified.graph.follow',
+      { subject: evaluator },
+      { createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const definition = await seed(
+      evaluator,
+      'app.certified.badge.definition',
+      { badgeType: 'endorsement' },
+      { createdAt: '2026-07-21T01:00:00Z' },
+    )
+    const award = await seed(
+      evaluator,
+      'app.certified.badge.award',
+      {
+        badge: { uri: definition, cid },
+        subject: { $type: 'app.certified.defs#did', did: subject },
+      },
+      { createdAt: '2026-07-21T02:00:00Z' },
+    )
+    await seed(
+      subject,
+      'app.certified.badge.response',
+      {
+        badgeAward: { uri: award, cid: staleCid },
+        response: 'rejected',
+      },
+      { createdAt: '2026-07-21T03:00:00Z' },
+    )
+    await seed(
+      subject,
+      'org.hypercerts.claim.activity',
+      { title: 'Excluded activity' },
+      { createdAt: '2026-07-21T04:00:00Z' },
+    )
+
+    const followed = await loadPage(certifiedFeed, viewer)
+    expect(followed.rows).toEqual([])
+
+    const expanded = await loadPage(certifiedFeed, viewer, {
+      trustedEvaluators: [evaluator],
+    })
+    expect(expanded.rows).toEqual([])
   })
 
   it('falls back to indexed_at for sortAt and omits an invalid createdAt', async () => {

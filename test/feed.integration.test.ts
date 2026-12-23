@@ -1207,15 +1207,58 @@ describe('Hypercerts feed definition against Postgres', () => {
     await expect(getFeedForFollows([evaluator])).resolves.toEqual({ feed: [] })
   })
 
-  it('requires exact CIDs when pairing projects and resolving badge definitions', async () => {
+  it('expands evaluator scope with an award whose definition CID is stale', async () => {
     const viewer = randomDid()
-    const author = randomDid()
-    const endorsementSubject = randomDid()
+    const evaluator = randomDid()
+    const subject = randomDid()
     await Promise.all([
       seedDidOnlyProfile(viewer),
-      seedDidOnlyProfile(author),
-      seedDidOnlyProfile(endorsementSubject),
+      seedDidOnlyProfile(evaluator),
+      seedDidOnlyProfile(subject),
     ])
+
+    const definitionUri = await seedRecord(
+      evaluator,
+      'app.certified.badge.definition',
+      'current-definition-version',
+      { badgeType: 'endorsement' },
+      '2026-07-21T09:00:00Z',
+    )
+    const awardUri = await seedRecord(
+      evaluator,
+      'app.certified.badge.award',
+      'stale-definition-reference',
+      {
+        badge: { uri: definitionUri, cid: staleCid },
+        subject: {
+          $type: 'app.certified.defs#did',
+          did: subject,
+        },
+      },
+      '2026-07-21T09:30:00Z',
+    )
+    const subjectActivity = await seedRecord(
+      subject,
+      'org.hypercerts.claim.activity',
+      'enters-through-stale-definition',
+      { createdAt: '2026-07-21T11:00:00Z' },
+      '2026-07-21T11:00:00Z',
+    )
+
+    const output = await service.getFeedSkeleton(
+      feedRequest(viewer, { trustedEvaluators: [evaluator], limit: 50 }),
+    )
+    expect(output.feed.map((item) => item.subject)).toEqual([subjectActivity])
+    expect(output.feed.some((item) => item.subject === awardUri)).toBe(false)
+
+    const followed = await getFeedForFollows([evaluator], { limit: 50 })
+    expect(followed.feed.map((item) => item.subject)).toEqual([awardUri])
+  })
+
+  it('pairs a collection with an activity referenced by a stale CID', async () => {
+    const viewer = randomDid()
+    const author = randomDid()
+    await Promise.all([seedDidOnlyProfile(viewer), seedDidOnlyProfile(author)])
 
     const activityUri = await seedRecord(
       author,
@@ -1234,55 +1277,16 @@ describe('Hypercerts feed definition against Postgres', () => {
       },
       '2026-07-21T10:00:10Z',
     )
-    const definitionUri = await seedRecord(
-      author,
-      'app.certified.badge.definition',
-      'current-definition-version',
-      { badgeType: 'endorsement' },
-      '2026-07-21T09:00:00Z',
-    )
-    const awardUri = await seedRecord(
-      author,
-      'app.certified.badge.award',
-      'stale-definition-reference',
-      {
-        badge: { uri: definitionUri, cid: staleCid },
-        subject: {
-          $type: 'app.certified.defs#did',
-          did: endorsementSubject,
-        },
-        createdAt: '2026-07-21T09:30:00Z',
-      },
-      '2026-07-21T09:30:00Z',
-    )
-    const subjectActivity = await seedRecord(
-      endorsementSubject,
-      'org.hypercerts.claim.activity',
-      'must-not-enter-through-stale-definition',
-      { createdAt: '2026-07-21T11:00:00Z' },
-      '2026-07-21T11:00:00Z',
-    )
 
     await seedFollow(viewer, author)
-    const request = feedRequest(viewer, {
-      trustedEvaluators: [author],
-      limit: 50,
-    })
+    const request = feedRequest(viewer, { limit: 50 })
     const output = await service.getFeedSkeleton(request)
     const metadata = await pages.loadPage(request, 'metadata')
 
-    expect(output.feed.map((item) => item.subject)).toEqual([
-      collectionUri,
-      activityUri,
-    ])
+    expect(output.feed.map((item) => item.subject)).toEqual([collectionUri])
     expect(metadata.rows.map((item) => item.kind)).toEqual([
-      'collection.create',
-      'cert.create',
+      'project.created_with_cert',
     ])
-    expect(output.feed.some((item) => item.subject === awardUri)).toBe(false)
-    expect(output.feed.some((item) => item.subject === subjectActivity)).toBe(
-      false,
-    )
   })
 
   it('suppresses a paired activity across a pagination boundary', async () => {
@@ -1399,7 +1403,7 @@ describe('Hypercerts feed definition against Postgres', () => {
     )
   })
 
-  it('ignores responses that target a stale award CID', async () => {
+  it('honors a rejection response whose badgeAward CID is stale', async () => {
     const viewer = randomDid()
     const evaluator = randomDid()
     const subject = randomDid()
@@ -1426,7 +1430,7 @@ describe('Hypercerts feed definition against Postgres', () => {
       },
       '2026-07-22T04:00:00Z',
     )
-    const subjectActivity = await seedRecord(
+    await seedRecord(
       subject,
       'org.hypercerts.claim.activity',
       'stale-response-subject',
@@ -1445,12 +1449,12 @@ describe('Hypercerts feed definition against Postgres', () => {
     )
 
     const authorOutput = await getFeedForFollows([evaluator])
-    expect(authorOutput.feed).toEqual([{ subject: awardUri }])
+    expect(authorOutput.feed).toEqual([])
 
     const evaluatorOutput = await service.getFeedSkeleton(
       feedRequest(viewer, { trustedEvaluators: [evaluator] }),
     )
-    expect(evaluatorOutput.feed).toEqual([{ subject: subjectActivity }])
+    expect(evaluatorOutput.feed).toEqual([])
   })
 
   it('always derives the base scope from the viewer current follows', async () => {

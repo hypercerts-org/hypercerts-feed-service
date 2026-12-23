@@ -114,6 +114,7 @@ Public errors never show SQL, database credentials, table contents, internal cau
 - The base scope always comes from the viewer's current `app.certified.graph.follow` records. The service ignores malformed follow subjects.
 - `trustedEvaluators` adds the subjects of every current, active endorsement award from each evaluator.
 - An endorsement definition with no `allowedIssuers` allows any issuer. When it is present, only its listed issuer DIDs qualify. An empty or malformed value allows no issuers.
+- Endorsement awards, their definitions, and responses are matched by URI only. HappyView stores only the current record at each URI, so an edited definition or award still applies and the current definition and award rows control the result.
 - The service removes the viewer. It does not query actor status; only the current follow, award, and feed records present in HappyView affect selection.
 - `params.organizationQuality` sets the quality policy: `{ "allowed": [...], "includeUnrated": true | false }`, both required. `allowed` takes up to 8 labels; known values are `high-quality`, `standard`, `draft` and `likely-test`. `includeUnrated` decides whether organizations with no active trusted label qualify. Omit the object to apply no quality filter.
 - The organization-quality rules run against the final combined author list before event selection. Only exact `app.certified.actor.organization/self` records count as organizations.
@@ -132,7 +133,7 @@ update.create
 endorsement.award
 ```
 
-Project and activity records are combined before kind filtering and pagination. After a collection is returned as `project.created_with_cert`, its paired activity cannot appear on a later page.
+Project and activity records are combined before kind filtering and pagination. After a collection is returned as `project.created_with_cert`, its paired activity cannot appear on a later page. A collection's `items[].itemIdentifier` matches its activity by URI only; an activity edited after the item was written still pairs, and the event carries the activity's current CID.
 
 ## Ordering and pagination
 
