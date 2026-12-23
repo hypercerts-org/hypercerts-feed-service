@@ -1,0 +1,405 @@
+{
+  "lexicon": 1,
+  "id": "org.hypercerts.view.defs",
+  "description": "Shared wire definitions for Hypercerts view procedures.",
+  "defs": {
+    "accountRef": {
+      "type": "object",
+      "required": ["did"],
+      "description": "An account, by DID only. In getFeed the account's basic view is in the response's actors list, once per page, so rows that name the same account do not repeat it.",
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did",
+          "maxLength": 256,
+          "description": "The account's DID."
+        }
+      }
+    },
+    "recordRef": {
+      "type": "object",
+      "required": ["uri"],
+      "description": "A reference to a record, not fetched. It resembles com.atproto.repo.strongRef, but cid is optional because some source records, such as a project follow's subject, carry no CID. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri"
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the referenced record version, when the source record names one."
+        }
+      }
+    },
+    "actorViewBasic": {
+      "type": "object",
+      "required": ["did"],
+      "description": "An account, for one-line rows and lists. A basic view is a small, read-only reference for lists and one-line rows: enough to name, picture and link the thing. It never carries the full record. Clients must ignore fields they do not know.",
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did",
+          "description": "The account's DID."
+        },
+        "handle": {
+          "type": "string",
+          "format": "handle",
+          "description": "The account's current verified handle. Omitted when the handle does not resolve back to the DID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 640,
+          "maxGraphemes": 64,
+          "description": "From the Certified profile, or the organization's legal name when the account is an organization without a profile display name."
+        },
+        "avatar": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL of the avatar or organization logo, loadable directly by clients."
+        },
+        "isOrganization": {
+          "type": "boolean",
+          "description": "True when the account has an app.certified.actor.organization record. Omitted when the service does not know; clients must not read a missing value as false."
+        }
+      }
+    },
+    "recordViewBasic": {
+      "type": "object",
+      "required": ["uri"],
+      "description": "A small, read-only display view of any record: enough to name, picture and link it in a list or one-line row. It never carries the full record. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the record this view describes."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the record version the view was built from."
+        },
+        "subtype": {
+          "type": "string",
+          "maxLength": 64,
+          "knownValues": [
+            "activity",
+            "collection",
+            "update",
+            "evaluation",
+            "measurement"
+          ],
+          "description": "The record family this view was built from. Open: clients must tolerate values they do not know."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 800,
+          "maxGraphemes": 80,
+          "description": "The record's title or display name, when it has one."
+        },
+        "shortDescription": {
+          "type": "string",
+          "maxLength": 5000,
+          "maxGraphemes": 500,
+          "description": "A short summary suitable for a list or one-line row, when the record has one."
+        },
+        "image": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL of the record's image, avatar or icon, loadable directly by clients. Omitted when there is none."
+        }
+      }
+    },
+    "activityRecordView": {
+      "type": "object",
+      "required": ["uri", "title"],
+      "description": "A small, read-only display view of an activity record in a feed response. It never carries the full record and is distinct from the API's full-record org.hypercerts.claim.getActivity#activityView. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the record this view describes."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the record version the view was built from."
+        },
+        "title": {
+          "type": "string"
+        },
+        "shortDescription": {
+          "type": "string"
+        },
+        "image": {
+          "type": "union",
+          "closed": false,
+          "refs": ["org.hypercerts.defs#uri", "org.hypercerts.defs#smallImage"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "startDate": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "endDate": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "locationCount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "collectionRecordView": {
+      "type": "object",
+      "required": ["uri", "title"],
+      "description": "A small, read-only display view of a collection record in a feed response. It never carries the full record and is distinct from the API's collectionView and collectionSummaryView. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the record this view describes."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the record version the view was built from."
+        },
+        "collectionType": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "shortDescription": {
+          "type": "string"
+        },
+        "image": {
+          "type": "union",
+          "closed": false,
+          "refs": [
+            "org.hypercerts.defs#uri",
+            "org.hypercerts.defs#smallImage",
+            "org.hypercerts.defs#largeImage"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "itemCount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "updateRecordView": {
+      "type": "object",
+      "required": ["uri"],
+      "description": "A small, read-only display view of an update record in a feed response. It never carries the full record. Clients must ignore fields they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the record this view describes."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the record version the view was built from."
+        },
+        "title": {
+          "type": "string"
+        },
+        "shortDescription": {
+          "type": "string"
+        },
+        "image": {
+          "type": "union",
+          "closed": false,
+          "refs": ["org.hypercerts.defs#uri", "org.hypercerts.defs#smallBlob"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "target": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef"
+        }
+      }
+    },
+    "engagementView": {
+      "type": "object",
+      "required": ["uri"],
+      "description": "Per-record engagement counts for a feed record, shared by any feed that reports counts. Counts describe current state at response time; each count is omitted when unavailable and never fails the page.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the feed record these engagement counts describe."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the record version the counts were built from, when available."
+        },
+        "likeCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of distinct accounts with a current like of the record at this URI. The count is current at response time; it is omitted when unavailable and never fails the page."
+        },
+        "repostCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of distinct accounts with a current repost of the record at this URI. The count is current at response time; it is omitted when unavailable and never fails the page."
+        },
+        "replyCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of current direct replies to the record at this URI: comment attachments whose subjects list this URI. This counts every matching comment record, not distinct authors, so multiple replies from the same author each count; replies to replies are excluded. The count is current at response time; it is omitted when unavailable and never fails the page."
+        }
+      }
+    },
+    "itemView": {
+      "type": "object",
+      "required": ["uri", "kind", "actor", "sortAt"],
+      "description": "One record selected for the feed, flat. Each fact appears once. Accounts and records referenced by the row appear in the response's actors and records lists. The object and its unions are open: clients must ignore fields and tolerate $type values they do not know.",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "AT-URI of the item's own record. Its authority is the account that wrote the record."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the item's own record version. This service sets it for every kind."
+        },
+        "kind": {
+          "type": "string",
+          "maxLength": 64,
+          "knownValues": [
+            "cert",
+            "collection",
+            "project-with-cert",
+            "evaluation",
+            "measurement",
+            "endorsement",
+            "update",
+            "repost",
+            "project-follow",
+            "account-follow"
+          ],
+          "description": "What the item is, as this service classifies the record. Kebab-case. Each feed accepts its own subset; clients must tolerate values they do not know."
+        },
+        "actor": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#accountRef", "#recordRef"],
+          "description": "Who the row says did it. For most kinds it is the account that wrote the record (the poster, follower, reposter, evaluator). The account that wrote the record is always the authority of uri."
+        },
+        "subject": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#accountRef", "#recordRef"],
+          "description": "What the item is about: the followed account, the reposted post, the endorsed account, or a referenced record. Absent for kinds without one subject."
+        },
+        "context": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#accountRef", "#recordRef"],
+          "description": "The thing the subject belongs to, at most one level up. In \"A posted an update on Activity X\" the update is the item, and Activity X is the context. Absent when there is none."
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "The time the feed is ordered by, in UTC, and the value the page cursor encodes. It is the record's own createdAt when that is usable and otherwise the time the record was indexed, so it can differ from createdAt. Items are ordered by sortAt descending, then uri descending."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "The item record's own createdAt, returned exactly as the record wrote it (not reformatted or converted to UTC). Omitted when the record has no createdAt or its value is unusable; there is no substitute. It is not the sort time (see sortAt)."
+        }
+      }
+    },
+    "groupMember": {
+      "type": "object",
+      "required": ["ref"],
+      "description": "One distinct account or record referenced by a group row's actors or subjects list. It carries only the compact reference; its display view is hydrated once per page from the response's actors and records lists.",
+      "properties": {
+        "ref": {
+          "type": "union",
+          "closed": false,
+          "refs": ["#accountRef", "#recordRef"],
+          "description": "The referenced account or record."
+        }
+      }
+    },
+    "groupView": {
+      "type": "object",
+      "required": ["kind", "count", "actors", "sortAt"],
+      "description": "Several items of the same kind collapsed into one flat row, such as \"A, B, C and 19 others followed Paran Women Project\". The feed's config chooses which kinds it groups and by what key: a UTC time bucket plus an anchor ref. Groups are flat and one level deep: no nested groups and no overlapping membership, every item appears in exactly one row per page, a page never splits a group, and a group counts as one entry toward limit. Accounts and records referenced by the row appear in the response's actors and records lists. The object and its unions are open: clients must ignore fields and tolerate $type values they do not know.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "maxLength": 64,
+          "knownValues": [
+            "cert",
+            "collection",
+            "project-with-cert",
+            "evaluation",
+            "measurement",
+            "endorsement",
+            "update",
+            "repost",
+            "project-follow",
+            "account-follow"
+          ],
+          "description": "What the grouped items are, as this service classifies them. Kebab-case. The same values as itemView.kind; each feed accepts its own subset, and clients must tolerate values they do not know."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The exact number of items the group collapses, even when actors or subjects is capped."
+        },
+        "anchor": {
+          "type": "string",
+          "maxLength": 16,
+          "knownValues": ["actor", "subject"],
+          "description": "Which side is the shared anchor the group is built around. \"actor\" means actors holds exactly one shared ref and subjects varies; \"subject\" means subjects holds exactly one shared ref and actors varies. When both arrays hold a single ref, anchor names the primary shared anchor. Absent means an unanchored future digest; the service emits anchor for every anchored group."
+        },
+        "actors": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#groupMember"
+          },
+          "description": "The distinct actor refs of the grouped items, newest first. The service caps this list at 10 refs, so it may list fewer refs than count; it has no Lexicon maxLength so the cap can be raised without a wire change."
+        },
+        "subjects": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#groupMember"
+          },
+          "description": "The distinct subject refs of the grouped items, newest first. The service caps this list at 10 refs, so it may list fewer refs than count; it has no Lexicon maxLength so the cap can be raised without a wire change. Absent when the grouped items have no subject."
+        },
+        "from": {
+          "type": "string",
+          "format": "datetime",
+          "description": "sortAt of the oldest grouped item."
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "The time the group is ordered by, in UTC, and its position in the feed: the newest grouped member's sortAt. Groups are ordered by sortAt descending."
+        }
+      }
+    }
+  }
+}

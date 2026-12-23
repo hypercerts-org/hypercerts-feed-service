@@ -20,6 +20,13 @@ import {
   listenMetricsServer,
 } from './metrics-server.js'
 import { Metrics } from './metrics.js'
+import { PostgresViewActorReader } from './views/actor-reader.js'
+import { PostgresViewRecordReader } from './views/record-reader.js'
+import { createRegisteredViewRegistry } from './views/registered.js'
+import {
+  ViewFeedSkeletonService,
+  ViewHydratedFeedService,
+} from './views/service.js'
 
 loadLocalEnvironment()
 const config = loadConfig()
@@ -46,10 +53,25 @@ const hydratedFeed = new HydratedFeedRouter(
       : [],
   ),
 )
+const viewRegistry = createRegisteredViewRegistry(database, {
+  trustedQualityLabelerDids: config.trustedQualityLabelerDids,
+})
+const viewActors = new PostgresViewActorReader(database)
+const viewRecords = new PostgresViewRecordReader(database)
+const viewSkeleton = new ViewFeedSkeletonService()
+const viewHydrated = new ViewHydratedFeedService(viewActors, viewRecords)
 const auth = createConfiguredServiceAuth(config)
 const app = createApp(
   database,
-  { skeleton: feedService, hydrated: hydratedFeed },
+  {
+    skeleton: feedService,
+    hydrated: hydratedFeed,
+    views: {
+      registry: viewRegistry,
+      skeleton: viewSkeleton,
+      hydrated: viewHydrated,
+    },
+  },
   metrics,
   logger,
   auth,
