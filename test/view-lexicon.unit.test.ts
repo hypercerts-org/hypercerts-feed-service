@@ -9,6 +9,8 @@ import {
   actorViewBasic,
   collectionRecordView,
   engagementView,
+  groupMember,
+  groupView,
   itemView,
   recordRef,
   recordViewBasic,
@@ -99,6 +101,8 @@ const cid = 'bafyreia3tbsfxe3cc75xrxyyn6qc42oupi73fxiox76prlyi5bpx7hr72u'
 const blobCid = 'bafkreiehxpuhtr5f6v4eu4byjo2j7kkrhjvd7psmfu4imnpdzb3bdqb7vy'
 const createdAt = '2026-07-21T10:00:00.000Z'
 const feedItemType = 'org.hypercerts.view.defs#itemView'
+const groupViewType = 'org.hypercerts.view.defs#groupView'
+const groupMemberType = 'org.hypercerts.view.defs#groupMember'
 const accountRefType = 'org.hypercerts.view.defs#accountRef'
 const recordRefType = 'org.hypercerts.view.defs#recordRef'
 const recordViewBasicType = 'org.hypercerts.view.defs#recordViewBasic'
@@ -145,6 +149,26 @@ const itemViewFixture: JsonObject = {
   context: accountReference,
   sortAt: createdAt,
   createdAt,
+}
+
+const accountMember = {
+  $type: groupMemberType,
+  ref: accountReference,
+}
+const recordMember = {
+  $type: groupMemberType,
+  ref: recordReference,
+}
+
+const groupViewFixture: JsonObject = {
+  $type: groupViewType,
+  kind: 'project-follow',
+  count: 12,
+  anchor: 'subject',
+  actors: [accountMember],
+  subjects: [recordMember],
+  from: '2026-07-21T09:00:00.000Z',
+  sortAt: createdAt,
 }
 
 const actorViewFixture = {
@@ -285,6 +309,14 @@ describe('shared view Lexicon contract', () => {
         required: ['uri', 'kind', 'actor', 'sortAt'],
         optional: ['cid', 'subject', 'context', 'createdAt'],
       },
+      groupMember: {
+        required: ['ref'],
+        optional: [],
+      },
+      groupView: {
+        required: ['kind', 'count', 'actors', 'sortAt'],
+        optional: ['anchor', 'subjects', 'from'],
+      },
     } as const
 
     expect(Object.keys(defs).sort()).toEqual(
@@ -399,6 +431,63 @@ describe('shared view Lexicon contract', () => {
         refs: ['#accountRef', '#recordRef'],
       })
     }
+
+    expect(valueAt(defs, 'groupMember', 'properties')).toMatchObject({
+      ref: {
+        type: 'union',
+        closed: false,
+        refs: ['#accountRef', '#recordRef'],
+      },
+    })
+    expect(valueAt(defs, 'groupMember', 'properties', 'ref', 'refs')).toEqual([
+      '#accountRef',
+      '#recordRef',
+    ])
+
+    expect(valueAt(defs, 'groupView', 'properties', 'kind')).toMatchObject({
+      type: 'string',
+      maxLength: 64,
+    })
+    expect(
+      valueAt(defs, 'groupView', 'properties', 'kind', 'knownValues'),
+    ).toEqual(valueAt(defs, 'itemView', 'properties', 'kind', 'knownValues'))
+    expect(valueAt(defs, 'groupView', 'properties', 'count')).toMatchObject({
+      type: 'integer',
+      minimum: 1,
+    })
+    expect(valueAt(defs, 'groupView', 'properties', 'anchor')).toMatchObject({
+      type: 'string',
+      maxLength: 16,
+      knownValues: ['actor', 'subject'],
+    })
+    for (const field of ['actors', 'subjects'] as const) {
+      expect(valueAt(defs, 'groupView', 'properties', field)).toMatchObject({
+        type: 'array',
+        items: { type: 'ref', ref: '#groupMember' },
+      })
+      expect(
+        valueAt(defs, 'groupView', 'properties', field),
+      ).not.toHaveProperty('maxLength')
+    }
+    expect(valueAt(defs, 'groupView', 'properties', 'from')).toMatchObject({
+      type: 'string',
+      format: 'datetime',
+    })
+    expect(valueAt(defs, 'groupView', 'properties', 'sortAt')).toMatchObject({
+      type: 'string',
+      format: 'datetime',
+    })
+    for (const field of ['actors', 'subjects'] as const) {
+      const description = valueAt(
+        defs,
+        'groupView',
+        'properties',
+        field,
+        'description',
+      )
+      expect(description).toContain('10')
+      expect(description).toContain('newest first')
+    }
   })
 
   it('keeps itemView unions limited to accountRef and recordRef', () => {
@@ -428,6 +517,10 @@ describe('shared view Lexicon contract', () => {
       'evaluationView',
       'measurementView',
       'aggregate',
+      'aggregates',
+      'distinctCount',
+      'sampleOf',
+      'sample',
       'include',
     ] as const
 
@@ -454,6 +547,7 @@ describe('shared view Lexicon contract', () => {
     expect(defs).not.toHaveProperty('evaluationView')
     expect(defs).not.toHaveProperty('measurementView')
     expect(defs).not.toHaveProperty('aggregate')
+    expect(defs).toHaveProperty('groupView')
     expect(defs).not.toHaveProperty('organizationQualityPolicy')
     for (const countField of ['likeCount', 'repostCount', 'replyCount']) {
       expect(propertyNames(defs, 'itemView', 'properties')).not.toContain(
@@ -463,6 +557,27 @@ describe('shared view Lexicon contract', () => {
         countField,
       )
     }
+
+    const groupViewProperties = propertyNames(defs, 'groupView', 'properties')
+    for (const oldField of [
+      'sampleOf',
+      'sample',
+      'to',
+      'distinctCount',
+      'aggregates',
+      'subject',
+    ]) {
+      expect(groupViewProperties).not.toContain(oldField)
+    }
+
+    const generatedDefs = readGenerated('org/hypercerts/view/defs.defs.ts')
+    const generatedGroupViewSchema = generatedDefs.slice(
+      generatedDefs.indexOf('const groupView ='),
+      generatedDefs.indexOf('export { groupView }'),
+    )
+    expect(generatedGroupViewSchema).not.toMatch(
+      /^\s+(?:sampleOf|sample|to|distinctCount|aggregates|aggregate|subject):/m,
+    )
     expect(
       propertyNames(
         feedLexicon,
@@ -576,8 +691,25 @@ describe('shared view Lexicon contract', () => {
     ).toMatchObject({
       type: 'union',
       closed: false,
-      refs: ['org.hypercerts.view.defs#itemView'],
+      refs: [
+        'org.hypercerts.view.defs#itemView',
+        'org.hypercerts.view.defs#groupView',
+      ],
     })
+    expect(
+      valueAt(
+        feedMain,
+        'output',
+        'schema',
+        'properties',
+        'feed',
+        'items',
+        'refs',
+      ),
+    ).toEqual([
+      'org.hypercerts.view.defs#itemView',
+      'org.hypercerts.view.defs#groupView',
+    ])
     expect(
       valueAt(feedMain, 'output', 'schema', 'properties', 'actors', 'items'),
     ).toEqual({
@@ -632,8 +764,25 @@ describe('shared view Lexicon contract', () => {
     ).toMatchObject({
       type: 'union',
       closed: false,
-      refs: ['org.hypercerts.view.defs#itemView'],
+      refs: [
+        'org.hypercerts.view.defs#itemView',
+        'org.hypercerts.view.defs#groupView',
+      ],
     })
+    expect(
+      valueAt(
+        skeletonMain,
+        'output',
+        'schema',
+        'properties',
+        'feed',
+        'items',
+        'refs',
+      ),
+    ).toEqual([
+      'org.hypercerts.view.defs#itemView',
+      'org.hypercerts.view.defs#groupView',
+    ])
     expect(
       objectAt(
         skeletonLexicon,
@@ -1022,6 +1171,135 @@ describe('shared view Lexicon contract', () => {
     expect(() => itemView.schema.$parse(itemViewFixture)).not.toThrow()
     expect(() =>
       itemView.schema.$parse({ ...itemViewFixture, actor: undefined }),
+    ).toThrow()
+  })
+
+  it('parses representative grouped rows and rejects invalid group fields', () => {
+    expect(() => groupMember.schema.$parse(accountMember)).not.toThrow()
+    expect(() => groupMember.schema.$parse(recordMember)).not.toThrow()
+    expect(() => groupMember.schema.$parse({})).toThrow()
+    expect(() => groupMember.schema.$parse({ ref: 'not-a-ref' })).toThrow()
+    expect(() =>
+      groupMember.schema.$parse({
+        ref: { $type: accountRefType, did: 'not-a-did' },
+      }),
+    ).toThrow()
+    expect(() =>
+      groupMember.schema.$parse({ ref: { $type: recordRefType } }),
+    ).toThrow()
+
+    expect(() => groupView.schema.$parse(groupViewFixture)).not.toThrow()
+    expect(() =>
+      groupView.schema.$parse({
+        kind: 'endorsement',
+        count: 1,
+        actors: [accountMember],
+        sortAt: createdAt,
+      }),
+    ).not.toThrow()
+    expect(() =>
+      groupView.schema.$parse({
+        ...groupViewFixture,
+        anchor: 'future-anchor',
+        kind: 'future-kind',
+      }),
+    ).not.toThrow()
+
+    const missingCount: JsonObject = { ...groupViewFixture }
+    delete missingCount.count
+    const missingActors: JsonObject = { ...groupViewFixture }
+    delete missingActors.actors
+    const missingSortAt: JsonObject = { ...groupViewFixture }
+    delete missingSortAt.sortAt
+    for (const missingRequired of [
+      missingCount,
+      missingActors,
+      missingSortAt,
+    ]) {
+      expect(() => groupView.schema.$parse(missingRequired)).toThrow()
+    }
+    expect(() =>
+      groupView.schema.$parse({ ...groupViewFixture, count: 0 }),
+    ).toThrow()
+    expect(() =>
+      groupView.schema.$parse({ ...groupViewFixture, count: 1.5 }),
+    ).toThrow()
+    expect(() =>
+      groupView.schema.$parse({ ...groupViewFixture, anchor: 42 }),
+    ).toThrow()
+    expect(() =>
+      groupView.schema.$parse({ ...groupViewFixture, anchor: 'x'.repeat(17) }),
+    ).toThrow()
+    expect(() =>
+      groupView.schema.$parse({ ...groupViewFixture, from: 'not-a-datetime' }),
+    ).toThrow()
+    expect(() =>
+      groupView.schema.$parse({
+        ...groupViewFixture,
+        sortAt: 'not-a-datetime',
+      }),
+    ).toThrow()
+    expect(() =>
+      groupView.schema.$parse({
+        ...groupViewFixture,
+        actors: [
+          { ...accountMember, ref: { $type: accountRefType, did: 'bad' } },
+        ],
+      }),
+    ).toThrow()
+    expect(() =>
+      groupView.schema.$parse({
+        ...groupViewFixture,
+        subjects: [{ $type: groupMemberType }],
+      }),
+    ).toThrow()
+
+    const feedResponse = {
+      feed: [itemViewFixture, groupViewFixture],
+      actors: [actorViewFixture],
+      records: recordViews,
+    }
+    expect(() => feedOutput.schema.$parse(feedResponse)).not.toThrow()
+    expect(() =>
+      skeletonOutput.schema.$parse({
+        feed: [itemViewFixture, groupViewFixture],
+      }),
+    ).not.toThrow()
+
+    for (const missingRequired of [
+      missingCount,
+      missingActors,
+      missingSortAt,
+    ]) {
+      expect(() =>
+        feedOutput.schema.$parse({
+          feed: [missingRequired],
+          actors: [],
+          records: [],
+        }),
+      ).toThrow()
+    }
+    expect(() =>
+      feedOutput.schema.$parse({
+        feed: [
+          {
+            ...groupViewFixture,
+            actors: [
+              {
+                ...accountMember,
+                ref: { $type: accountRefType, did: 'not-a-did' },
+              },
+            ],
+          },
+        ],
+        actors: [],
+        records: [],
+      }),
+    ).toThrow()
+    expect(() =>
+      skeletonOutput.schema.$parse({
+        feed: [{ ...groupViewFixture, anchor: 42 }],
+      }),
     ).toThrow()
   })
 })

@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "Builds an ordered feed page for a registered feed from its current indexed state. Authentication is optional: a verified service-auth issuer is the viewer; anonymous viewer-scoped requests must provide viewerDid, and a supplied viewerDid must match a verified issuer. Returns item rows plus the display views for the accounts and records the page names.",
+      "description": "Builds an ordered feed page for a registered feed from its current indexed state. Authentication is optional: a verified service-auth issuer is the viewer; anonymous viewer-scoped requests must provide viewerDid, and a supplied viewerDid must match a verified issuer. Returns item and group rows plus the display views for the accounts and records the page names.",
       "errors": [
         {
           "name": "InvalidRequest",
@@ -76,9 +76,12 @@
               "items": {
                 "type": "union",
                 "closed": false,
-                "refs": ["org.hypercerts.view.defs#itemView"]
+                "refs": [
+                  "org.hypercerts.view.defs#itemView",
+                  "org.hypercerts.view.defs#groupView"
+                ]
               },
-              "description": "Ordered feed rows. Each row is an item today; clients must tolerate unknown future $type values."
+              "description": "Ordered feed rows. Each row is an item or a group; clients must tolerate unknown future $type values."
             },
             "actors": {
               "type": "array",
