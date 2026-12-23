@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import type { ViewFeedConfig, ViewKind } from '../src/views/types.js'
+import type {
+  ViewFeedConfig,
+  ViewFeedEntry,
+  ViewFeedItemEntry,
+  ViewKind,
+} from '../src/views/types.js'
 import {
   CERTIFIED_NETWORK_FEED_ID,
   createCertifiedNetworkFeed,
@@ -103,24 +108,29 @@ const loadPage = (
   })
 }
 
-const collectUris = async (
+const collectEntries = async (
   feed: Pick<ViewFeedConfig, 'loadPage'>,
   viewerDid: string,
   options: PageOptions = {},
-): Promise<string[]> => {
-  const uris: string[] = []
+): Promise<ViewFeedEntry[]> => {
+  const entries: ViewFeedEntry[] = []
   let cursor: string | undefined
   for (let pageCount = 0; pageCount < 20; pageCount++) {
     const page = await loadPage(feed, viewerDid, {
       ...options,
       ...(cursor === undefined ? {} : { cursor }),
     })
-    uris.push(...page.rows.map((row) => row.uri))
+    entries.push(...page.rows)
     cursor = page.cursor
-    if (cursor === undefined) return uris
+    if (cursor === undefined) return entries
   }
   throw new Error('Pagination did not finish within the test page limit')
 }
+
+const itemEntries = (
+  entries: readonly ViewFeedEntry[],
+): readonly ViewFeedItemEntry[] =>
+  entries.filter((entry): entry is ViewFeedItemEntry => entry.type === 'item')
 
 beforeAll(async () => {
   await pool.query(`CREATE TEMP TABLE happyview_records (
@@ -224,7 +234,7 @@ describe('certified-network view query against Postgres', () => {
       { badgeType: 'endorsement' },
       { createdAt: '2026-07-20T00:00:00Z' },
     )
-    const endorsement = await seed(
+    await seed(
       author,
       'app.certified.badge.award',
       {
@@ -235,16 +245,20 @@ describe('certified-network view query against Postgres', () => {
     )
 
     const page = await loadPage(certifiedFeed, viewer)
-    expect(page.rows.map((row) => row.uri)).toEqual([
+    const items = itemEntries(page.rows)
+    expect(items.map((entry) => entry.row.uri)).toEqual([
       certActivity,
       projectCollection,
       plainCollection,
       evaluation,
       measurement,
       update,
-      endorsement,
     ])
-    expect(page.rows.map((row) => row.kind)).toEqual([
+    expect(
+      page.rows.map((entry) =>
+        entry.type === 'item' ? entry.row.kind : entry.kind,
+      ),
+    ).toEqual([
       'cert',
       'project-with-cert',
       'collection',
@@ -253,20 +267,29 @@ describe('certified-network view query against Postgres', () => {
       'update',
       'endorsement',
     ])
-    expect(page.rows).not.toContainEqual(
-      expect.objectContaining({ uri: pairedActivity }),
-    )
+    expect(items.map((entry) => entry.row.uri)).not.toContain(pairedActivity)
+    expect(page.rows[6]).toEqual({
+      type: 'group',
+      kind: 'endorsement',
+      anchor: 'actor',
+      count: 1,
+      actors: [{ $type: 'org.hypercerts.view.defs#accountRef', did: author }],
+      subjects: [
+        { $type: 'org.hypercerts.view.defs#accountRef', did: endorsed },
+      ],
+      sortAt: '2026-07-21T03:00:00.000000Z',
+      from: '2026-07-21T03:00:00.000000Z',
+    })
 
     const [
-      certRow,
-      projectRow,
-      collectionRow,
-      evaluationRow,
-      measurementRow,
-      updateRow,
-      endorsementRow,
-    ] = page.rows
-    expect(certRow).toEqual({
+      certEntry,
+      projectEntry,
+      collectionEntry,
+      evaluationEntry,
+      measurementEntry,
+      updateEntry,
+    ] = items
+    expect(certEntry?.row).toEqual({
       uri: certActivity,
       cid,
       actorDid: author,
@@ -274,7 +297,7 @@ describe('certified-network view query against Postgres', () => {
       sortAt: '2026-07-21T10:00:00.000000Z',
       createdAt: '2026-07-21T10:00:00Z',
     })
-    expect(projectRow).toEqual({
+    expect(projectEntry?.row).toEqual({
       uri: projectCollection,
       cid,
       actorDid: author,
@@ -287,38 +310,35 @@ describe('certified-network view query against Postgres', () => {
         cid,
       },
     })
-    expect(collectionRow?.subject).toBeUndefined()
-    expect(collectionRow?.context).toBeUndefined()
-    expect(evaluationRow?.subject).toEqual({
+    expect(collectionEntry?.row.subject).toBeUndefined()
+    expect(collectionEntry?.row.context).toBeUndefined()
+    expect(evaluationEntry?.row.subject).toEqual({
       $type: 'org.hypercerts.view.defs#recordRef',
       uri: certActivity,
       cid,
     })
-    expect(measurementRow?.context).toEqual({
+    expect(measurementEntry?.row.context).toEqual({
       $type: 'org.hypercerts.view.defs#recordRef',
       uri: certActivity,
       cid,
     })
-    expect(updateRow?.context).toEqual({
+    expect(updateEntry?.row.context).toEqual({
       $type: 'org.hypercerts.view.defs#recordRef',
       uri: certActivity,
       cid,
-    })
-    expect(endorsementRow?.subject).toEqual({
-      $type: 'org.hypercerts.view.defs#accountRef',
-      did: endorsed,
     })
 
     const filtered = await loadPage(certifiedFeed, viewer, {
       kinds: ['update', 'endorsement'],
     })
-    expect(filtered.rows.map((row) => row.kind)).toEqual([
-      'update',
-      'endorsement',
-    ])
+    expect(
+      filtered.rows.map((entry) =>
+        entry.type === 'item' ? entry.row.kind : entry.kind,
+      ),
+    ).toEqual(['update', 'endorsement'])
 
-    expect(await collectUris(certifiedFeed, viewer, { limit: 2 })).toEqual(
-      page.rows.map((row) => row.uri),
+    expect(await collectEntries(certifiedFeed, viewer, { limit: 2 })).toEqual(
+      page.rows,
     )
     expect(
       JSON.parse(
@@ -347,11 +367,14 @@ describe('certified-network view query against Postgres', () => {
     const page = await loadPage(certifiedFeed, viewer)
     expect(page.rows).toEqual([
       {
-        uri: update,
-        cid,
-        actorDid: author,
-        kind: 'update',
-        sortAt: '2026-07-22T12:00:00.000000Z',
+        type: 'item',
+        row: {
+          uri: update,
+          cid,
+          actorDid: author,
+          kind: 'update',
+          sortAt: '2026-07-22T12:00:00.000000Z',
+        },
       },
     ])
   })
@@ -365,7 +388,7 @@ describe('following-activity view query against Postgres', () => {
     const stranger = did()
     const targetDid = did()
 
-    const viewerFollow = await seed(
+    await seed(
       viewer,
       'app.certified.graph.follow',
       { subject: author },
@@ -377,7 +400,7 @@ describe('following-activity view query against Postgres', () => {
       { type: 'project', title: 'Project', items: [] },
       { key: 'project', createdAt: '2026-07-20T00:00:00Z' },
     )
-    const viewerProjectFollow = await seed(
+    await seed(
       viewer,
       'app.certified.graph.entityFollow',
       {
@@ -415,13 +438,13 @@ describe('following-activity view query against Postgres', () => {
       { subject: { uri: authorUpdate, cid } },
       { createdAt: '2026-07-21T07:00:00Z' },
     )
-    const accountFollow = await seed(
+    await seed(
       author,
       'app.certified.graph.follow',
       { subject: targetDid },
       { createdAt: '2026-07-21T06:00:00Z' },
     )
-    const projectFollow = await seed(
+    await seed(
       author,
       'app.certified.graph.entityFollow',
       {
@@ -440,17 +463,18 @@ describe('following-activity view query against Postgres', () => {
     )
 
     const page = await loadPage(followingActivityFeed, viewer)
-    expect(page.rows.map((row) => row.uri)).toEqual([
+    const items = itemEntries(page.rows)
+    expect(items.map((entry) => entry.row.uri)).toEqual([
       authorUpdate,
       ownUpdate,
       targetUpdate,
       repost,
-      accountFollow,
-      projectFollow,
-      viewerFollow,
-      viewerProjectFollow,
     ])
-    expect(page.rows.map((row) => row.kind)).toEqual([
+    expect(
+      page.rows.map((entry) =>
+        entry.type === 'item' ? entry.row.kind : entry.kind,
+      ),
+    ).toEqual([
       'update',
       'update',
       'update',
@@ -460,9 +484,59 @@ describe('following-activity view query against Postgres', () => {
       'account-follow',
       'project-follow',
     ])
-    expect(page.rows.map((row) => row.uri)).not.toContain(futureUpdate)
+    expect(items.map((entry) => entry.row.uri)).not.toContain(futureUpdate)
+    expect(page.rows.slice(4)).toEqual([
+      {
+        type: 'group',
+        kind: 'account-follow',
+        anchor: 'subject',
+        count: 1,
+        actors: [{ $type: 'org.hypercerts.view.defs#accountRef', did: author }],
+        subjects: [
+          { $type: 'org.hypercerts.view.defs#accountRef', did: targetDid },
+        ],
+        sortAt: '2026-07-21T06:00:00.000000Z',
+        from: '2026-07-21T06:00:00.000000Z',
+      },
+      {
+        type: 'group',
+        kind: 'project-follow',
+        anchor: 'subject',
+        count: 1,
+        actors: [{ $type: 'org.hypercerts.view.defs#accountRef', did: author }],
+        subjects: [
+          { $type: 'org.hypercerts.view.defs#recordRef', uri: projectUri },
+        ],
+        sortAt: '2026-07-21T05:00:00.000000Z',
+        from: '2026-07-21T05:00:00.000000Z',
+      },
+      {
+        type: 'group',
+        kind: 'account-follow',
+        anchor: 'subject',
+        count: 1,
+        actors: [{ $type: 'org.hypercerts.view.defs#accountRef', did: viewer }],
+        subjects: [
+          { $type: 'org.hypercerts.view.defs#accountRef', did: author },
+        ],
+        sortAt: '2026-07-20T00:00:00.000000Z',
+        from: '2026-07-20T00:00:00.000000Z',
+      },
+      {
+        type: 'group',
+        kind: 'project-follow',
+        anchor: 'subject',
+        count: 1,
+        actors: [{ $type: 'org.hypercerts.view.defs#accountRef', did: viewer }],
+        subjects: [
+          { $type: 'org.hypercerts.view.defs#recordRef', uri: projectUri },
+        ],
+        sortAt: '2026-07-19T00:00:00.000000Z',
+        from: '2026-07-19T00:00:00.000000Z',
+      },
+    ])
 
-    expect(page.rows[0]).toEqual({
+    expect(items[0]?.row).toEqual({
       uri: authorUpdate,
       cid,
       actorDid: author,
@@ -470,36 +544,20 @@ describe('following-activity view query against Postgres', () => {
       sortAt: '2026-07-21T10:00:00.000000Z',
       createdAt: '2026-07-21T10:00:00Z',
     })
-    expect(page.rows[2]?.context).toEqual({
+    expect(items[2]?.row.context).toEqual({
       $type: 'org.hypercerts.view.defs#recordRef',
       uri: projectUri,
     })
-    expect(page.rows[3]?.subject).toEqual({
+    expect(items[3]?.row.subject).toEqual({
       $type: 'org.hypercerts.view.defs#recordRef',
       uri: authorUpdate,
       cid,
-    })
-    expect(page.rows[4]?.subject).toEqual({
-      $type: 'org.hypercerts.view.defs#accountRef',
-      did: targetDid,
-    })
-    expect(page.rows[5]?.subject).toEqual({
-      $type: 'org.hypercerts.view.defs#recordRef',
-      uri: projectUri,
-    })
-    expect(page.rows[6]?.subject).toEqual({
-      $type: 'org.hypercerts.view.defs#accountRef',
-      did: author,
-    })
-    expect(page.rows[7]?.subject).toEqual({
-      $type: 'org.hypercerts.view.defs#recordRef',
-      uri: projectUri,
     })
 
     const updates = await loadPage(followingActivityFeed, viewer, {
       kinds: ['update'],
     })
-    expect(updates.rows.map((row) => row.uri)).toEqual([
+    expect(itemEntries(updates.rows).map((entry) => entry.row.uri)).toEqual([
       authorUpdate,
       ownUpdate,
       targetUpdate,
@@ -508,16 +566,15 @@ describe('following-activity view query against Postgres', () => {
     const byAuthor = await loadPage(followingActivityFeed, viewer, {
       actorDid: author,
     })
-    expect(byAuthor.rows.map((row) => row.uri)).toEqual([
-      authorUpdate,
-      repost,
-      accountFollow,
-      projectFollow,
-    ])
+    expect(
+      byAuthor.rows.map((entry) =>
+        entry.type === 'item' ? entry.row.uri : entry.kind,
+      ),
+    ).toEqual([authorUpdate, repost, 'account-follow', 'project-follow'])
 
     expect(
-      await collectUris(followingActivityFeed, viewer, { limit: 3 }),
-    ).toEqual(page.rows.map((row) => row.uri))
+      await collectEntries(followingActivityFeed, viewer, { limit: 3 }),
+    ).toEqual(page.rows)
     expect(
       JSON.parse(
         Buffer.from(

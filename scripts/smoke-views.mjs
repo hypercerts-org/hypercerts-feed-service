@@ -24,6 +24,49 @@ const blobCid = 'bafkreiehxpuhtr5f6v4eu4byjo2j7kkrhjvd7psmfu4imnpdzb3bdqb7vy'
 const certifiedParamsType = 'org.hypercerts.view.certifiedNetwork#networkParams'
 const followingParamsType =
   'org.hypercerts.view.followingActivity#followingParams'
+const subjectDids = Array.from(
+  { length: 14 },
+  (_, index) => `did:web:smoke-subject-${suffix}-${String(index)}.example`,
+)
+const strangerActors = Array.from(
+  { length: 12 },
+  (_, index) => `did:web:smoke-stranger-${suffix}-${String(index)}.example`,
+)
+const targetDid = `did:web:smoke-target-${suffix}.example`
+const scanViewer = `did:web:smoke-scan-viewer-${suffix}.example`
+const scanAuthor = `did:web:smoke-scan-author-${suffix}.example`
+const SCAN_HOUR_11_COUNT = 2100
+const scanHour12Subject = `did:web:smoke-scan-hour12-${suffix}.example`
+const scanSubjects = Array.from(
+  { length: SCAN_HOUR_11_COUNT },
+  (_, index) => `did:web:smoke-scan-subject-${suffix}-${String(index)}.example`,
+)
+const scanAwardRkey = (index) =>
+  `scan-award-${suffix}-${String(index).padStart(4, '0')}`
+const scanAwardUri = (index) =>
+  `at://${scanAuthor}/app.certified.badge.award/${scanAwardRkey(index)}`
+const scanHour11CreatedAt = (index) =>
+  new Date(Date.UTC(2024, 6, 21, 11, 59, 59, 999) - index).toISOString()
+const scanSortAt = (index) => scanHour11CreatedAt(index).replace(/Z$/, '000Z')
+const accountRef = (did) => ({
+  $type: 'org.hypercerts.view.defs#accountRef',
+  did,
+})
+const recordRef = (uri) => ({
+  $type: 'org.hypercerts.view.defs#recordRef',
+  uri,
+})
+const sameMembers = (actual, expected) =>
+  JSON.stringify(actual) === JSON.stringify(expected)
+const compareText = (left, right) => {
+  const leftText = String(left)
+  const rightText = String(right)
+  if (leftText < rightText) return -1
+  return leftText > rightText ? 1 : 0
+}
+const sameSet = (actual, expected) =>
+  JSON.stringify([...actual].sort(compareText)) ===
+  JSON.stringify([...expected].sort(compareText))
 
 const log = (line = '') => {
   process.stdout.write(`${line}\n`)
@@ -79,6 +122,48 @@ const seedRecord = async (
   )
   seededUris.push(uri)
   return uri
+}
+
+const seedRecordBatch = async (pool, seededUris, entries) => {
+  const chunkSize = 500
+  for (let offset = 0; offset < entries.length; offset += chunkSize) {
+    const chunk = entries.slice(offset, offset + chunkSize)
+    const uris = []
+    const dids = []
+    const collections = []
+    const rkeys = []
+    const records = []
+    const cids = []
+    const indexedAt = []
+    const createdAt = []
+    for (const entry of chunk) {
+      uris.push(`at://${entry.actor}/${entry.collection}/${entry.rkey}`)
+      dids.push(entry.actor)
+      collections.push(entry.collection)
+      rkeys.push(entry.rkey)
+      records.push(
+        JSON.stringify({
+          $type: entry.collection,
+          createdAt: entry.createdAt,
+          ...entry.body,
+        }),
+      )
+      cids.push(cid)
+      indexedAt.push(entry.createdAt)
+      createdAt.push('2024-07-21 10:00:00+00')
+    }
+    await pool.query(
+      `INSERT INTO happyview_records (
+         uri, did, collection, rkey, record, cid, indexed_at, created_at
+       )
+       SELECT * FROM UNNEST(
+         $1::text[], $2::text[], $3::text[], $4::text[], $5::text[],
+         $6::text[], $7::text[], $8::text[]
+       )`,
+      [uris, dids, collections, rkeys, records, cids, indexedAt, createdAt],
+    )
+    seededUris.push(...uris)
+  }
 }
 
 const seedDatabase = async (pool) => {
@@ -182,7 +267,7 @@ const seedDatabase = async (pool) => {
     },
     '2024-07-21T09:00:00Z',
   )
-  await seedRecord(
+  const update = await seedRecord(
     pool,
     seededUris,
     author,
@@ -203,7 +288,155 @@ const seedDatabase = async (pool) => {
     },
     '2024-07-21T08:00:00Z',
   )
-  return { activity, collection, seededUris }
+  const definition = await seedRecord(
+    pool,
+    seededUris,
+    author,
+    'app.certified.badge.definition',
+    `definition-${suffix}`,
+    { badgeType: 'endorsement' },
+    '2024-07-20T00:00:00Z',
+  )
+  for (let index = 0; index < 12; index += 1) {
+    const minute = String(50 - index).padStart(2, '0')
+    await seedRecord(
+      pool,
+      seededUris,
+      author,
+      'app.certified.badge.award',
+      `award-11-${suffix}-${String(index)}`,
+      {
+        badge: { uri: definition, cid },
+        subject: {
+          $type: 'app.certified.defs#did',
+          did: subjectDids[index],
+        },
+      },
+      `2024-07-21T11:${minute}:00Z`,
+    )
+  }
+  for (const [offset, index] of [12, 13].entries()) {
+    const minute = offset === 0 ? '30' : '20'
+    await seedRecord(
+      pool,
+      seededUris,
+      author,
+      'app.certified.badge.award',
+      `award-10-${suffix}-${String(index)}`,
+      {
+        badge: { uri: definition, cid },
+        subject: {
+          $type: 'app.certified.defs#did',
+          did: subjectDids[index],
+        },
+      },
+      `2024-07-21T10:${minute}:00Z`,
+    )
+  }
+  for (let index = 0; index < 12; index += 1) {
+    const minute = String(50 - index).padStart(2, '0')
+    await seedRecord(
+      pool,
+      seededUris,
+      strangerActors[index],
+      'app.certified.graph.entityFollow',
+      `project-follow-${suffix}-${String(index)}`,
+      {
+        subject: {
+          $type: 'app.certified.defs#recordSubject',
+          uri: collection,
+        },
+      },
+      `2024-07-21T11:${minute}:00Z`,
+    )
+  }
+  await seedRecord(
+    pool,
+    seededUris,
+    viewer,
+    'app.certified.graph.entityFollow',
+    `viewer-project-follow-${suffix}`,
+    {
+      subject: {
+        $type: 'app.certified.defs#recordSubject',
+        uri: collection,
+      },
+    },
+    '2024-07-21T06:00:00Z',
+  )
+  for (let index = 0; index < 12; index += 1) {
+    const minute = String(50 - index).padStart(2, '0')
+    await seedRecord(
+      pool,
+      seededUris,
+      strangerActors[index],
+      'app.certified.graph.follow',
+      `account-follow-${suffix}-${String(index)}`,
+      { subject: targetDid },
+      `2024-07-21T12:${minute}:00Z`,
+    )
+  }
+  await seedRecord(
+    pool,
+    seededUris,
+    viewer,
+    'app.certified.graph.follow',
+    `viewer-target-follow-${suffix}`,
+    { subject: targetDid },
+    '2024-07-21T07:00:00Z',
+  )
+  await seedRecord(
+    pool,
+    seededUris,
+    scanViewer,
+    'app.certified.graph.follow',
+    `scan-viewer-follow-${suffix}`,
+    { subject: scanAuthor },
+    '2024-07-21T00:00:00Z',
+  )
+  const scanDefinition = await seedRecord(
+    pool,
+    seededUris,
+    scanAuthor,
+    'app.certified.badge.definition',
+    `scan-definition-${suffix}`,
+    { badgeType: 'endorsement' },
+    '2024-07-21T00:00:00Z',
+  )
+  await seedRecord(
+    pool,
+    seededUris,
+    scanAuthor,
+    'app.certified.badge.award',
+    `scan-hour12-${suffix}`,
+    {
+      badge: { uri: scanDefinition, cid },
+      subject: {
+        $type: 'app.certified.defs#did',
+        did: scanHour12Subject,
+      },
+    },
+    '2024-07-21T12:00:00Z',
+  )
+  await seedRecordBatch(
+    pool,
+    seededUris,
+    Array.from({ length: SCAN_HOUR_11_COUNT }, (_, index) => ({
+      actor: scanAuthor,
+      collection: 'app.certified.badge.award',
+      rkey: scanAwardRkey(index),
+      body: {
+        badge: { uri: scanDefinition, cid },
+        subject: {
+          $type: 'app.certified.defs#did',
+          did: scanSubjects[index],
+        },
+      },
+      createdAt: scanHour11CreatedAt(index),
+    })),
+  )
+
+  return { activity, collection, update, seededUris }
 }
 
 const reservePort = async () => {
@@ -389,39 +622,108 @@ const assertDescribeViews = async (baseUrl, describeSchema) => {
   )
 }
 
-const assertSkeletonPages = async (baseUrl, skeletonSchema, request) => {
+const assertCertifiedSkeletonPage1 = (body) => {
+  assert(
+    Array.isArray(body.feed) && body.feed.length === 2,
+    'skeleton page 1 must return two grouped rows for limit 2',
+  )
+  assert(
+    !('actors' in body) && !('records' in body),
+    'skeleton response must not include actors or records',
+  )
+  assert(
+    body.feed.every(
+      (row) => row.$type === 'org.hypercerts.view.defs#groupView',
+    ),
+    'certified skeleton page 1 must contain group rows',
+  )
+  const certifiedGroupHour11 = body.feed[0]
+  const certifiedGroupHour10 = body.feed[1]
+  assert(
+    certifiedGroupHour11.kind === 'endorsement' &&
+      certifiedGroupHour11.anchor === 'actor' &&
+      certifiedGroupHour11.count === 12,
+    'certified hour 11 group must be actor-anchored with exact count 12',
+  )
+  assert(
+    sameMembers(certifiedGroupHour11.actors, [{ ref: accountRef(author) }]),
+    'actor-anchored group actors must contain the one shared actor ref',
+  )
+  assert(
+    sameMembers(
+      certifiedGroupHour11.subjects.map((member) => member.ref),
+      subjectDids.slice(0, 10).map(accountRef),
+    ),
+    'actor-anchored group subjects must be capped at 10 newest distinct refs',
+  )
+  assert(
+    certifiedGroupHour11.from === '2024-07-21T11:39:00.000000Z' &&
+      certifiedGroupHour11.sortAt === '2024-07-21T11:50:00.000000Z',
+    'certified hour 11 group must carry oldest from and newest sortAt',
+  )
+  assert(
+    certifiedGroupHour10.kind === 'endorsement' &&
+      certifiedGroupHour10.anchor === 'actor' &&
+      certifiedGroupHour10.count === 2 &&
+      sameMembers(
+        certifiedGroupHour10.subjects.map((member) => member.ref),
+        subjectDids.slice(12, 14).map(accountRef),
+      ) &&
+      certifiedGroupHour10.from === '2024-07-21T10:20:00.000000Z' &&
+      certifiedGroupHour10.sortAt === '2024-07-21T10:30:00.000000Z',
+    'certified hour 10 group must split by UTC hour bucket',
+  )
+  assert(
+    typeof body.cursor === 'string',
+    'skeleton grouped page 1 must return a cursor',
+  )
+}
+
+const assertCertifiedSkeletonPage2 = (body, seeded) => {
+  assert(
+    body.feed.length === 2 &&
+      body.feed.every(
+        (row) => row.$type === 'org.hypercerts.view.defs#itemView',
+      ) &&
+      body.feed[0].kind === 'cert' &&
+      body.feed[0].uri === seeded.activity &&
+      body.feed[1].kind === 'collection' &&
+      body.feed[1].uri === seeded.collection,
+    'skeleton page 2 must return the activity and collection item rows',
+  )
+  assert(
+    typeof body.cursor === 'string',
+    'skeleton page 2 must return a cursor for the remaining row',
+  )
+}
+
+const assertCertifiedSkeletonPage3 = (body, seeded) => {
+  assert(
+    body.feed.length === 1 &&
+      body.feed[0].$type === 'org.hypercerts.view.defs#itemView' &&
+      body.feed[0].kind === 'update' &&
+      body.feed[0].uri === seeded.update &&
+      body.cursor === undefined,
+    'skeleton page 3 must return the final update row without a cursor',
+  )
+}
+
+const assertSkeletonPages = async (
+  baseUrl,
+  skeletonSchema,
+  request,
+  seeded,
+) => {
   const skeletonPage1 = await callHttp(
     baseUrl,
-    'getFeedSkeleton certified page 1',
+    'getFeedSkeleton certified grouped page 1',
     'POST',
     '/xrpc/org.hypercerts.view.getFeedSkeleton',
     request,
   )
   assert(skeletonPage1.status === 200, 'skeleton page 1 must return 200')
   validateBody(skeletonSchema, 'getFeedSkeleton page 1', skeletonPage1.body)
-  assert(
-    Array.isArray(skeletonPage1.body.feed) &&
-      skeletonPage1.body.feed.length === 2,
-    'skeleton page 1 must return two rows for limit 2',
-  )
-  assert(
-    !('actors' in skeletonPage1.body) && !('records' in skeletonPage1.body),
-    'skeleton response must not include actors or records',
-  )
-  assert(
-    skeletonPage1.body.feed.every(
-      (row) =>
-        row.$type === 'org.hypercerts.view.defs#itemView' &&
-        typeof row.uri === 'string' &&
-        typeof row.sortAt === 'string' &&
-        row.actor?.$type === 'org.hypercerts.view.defs#accountRef',
-    ),
-    'skeleton rows must be itemView refs with actor accountRef',
-  )
-  assert(
-    typeof skeletonPage1.body.cursor === 'string',
-    'skeleton page 1 must return a cursor',
-  )
+  assertCertifiedSkeletonPage1(skeletonPage1.body)
   const skeletonPage2 = await callHttp(
     baseUrl,
     'getFeedSkeleton certified page 2',
@@ -431,16 +733,44 @@ const assertSkeletonPages = async (baseUrl, skeletonSchema, request) => {
   )
   assert(skeletonPage2.status === 200, 'skeleton page 2 must return 200')
   validateBody(skeletonSchema, 'getFeedSkeleton page 2', skeletonPage2.body)
+  assertCertifiedSkeletonPage2(skeletonPage2.body, seeded)
+  const skeletonPage3 = await callHttp(
+    baseUrl,
+    'getFeedSkeleton certified page 3',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    { ...request, cursor: skeletonPage2.body.cursor },
+  )
+  assert(skeletonPage3.status === 200, 'skeleton page 3 must return 200')
+  validateBody(skeletonSchema, 'getFeedSkeleton page 3', skeletonPage3.body)
+  assertCertifiedSkeletonPage3(skeletonPage3.body, seeded)
+  return { skeletonPage1, skeletonPage2, skeletonPage3 }
+}
+
+const assertCertifiedHydratedPage1 = (body, skeletonBody) => {
   assert(
-    Array.isArray(skeletonPage2.body.feed) &&
-      skeletonPage2.body.feed.length === 1,
-    'skeleton page 2 must return the remaining row',
+    sameMembers(body.feed, skeletonBody.feed) &&
+      body.cursor === skeletonBody.cursor,
+    'hydrated page 1 feed rows and cursor must match the skeleton',
   )
   assert(
-    skeletonPage2.body.cursor === undefined,
-    'skeleton page 2 must omit the cursor at end of stream',
+    Array.isArray(body.records) && body.records.length === 0,
+    'certified endorsement groups must not hydrate records',
   )
-  return skeletonPage1
+  const page1ActorDids = body.actors.map((actor) => actor.did)
+  assert(
+    sameSet(page1ActorDids, [
+      author,
+      ...subjectDids.slice(0, 10),
+      ...subjectDids.slice(12, 14),
+    ]),
+    'certified page 1 must hydrate only the capped group subject refs',
+  )
+  assert(
+    !page1ActorDids.includes(subjectDids[10]) &&
+      !page1ActorDids.includes(subjectDids[11]),
+    'certified page 1 must not hydrate subjects beyond the cap',
+  )
 }
 
 const assertHydratedFeedPage1 = async (
@@ -451,46 +781,35 @@ const assertHydratedFeedPage1 = async (
 ) => {
   const feedPage1 = await callHttp(
     baseUrl,
-    'getFeed certified page 1',
+    'getFeed certified grouped page 1',
     'POST',
     '/xrpc/org.hypercerts.view.getFeed',
     request,
   )
   assert(feedPage1.status === 200, 'hydrated page 1 must return 200')
   validateBody(feedSchema, 'getFeed page 1', feedPage1.body)
+  assertCertifiedHydratedPage1(feedPage1.body, skeletonPage1.body)
+  return feedPage1
+}
+
+const assertHydratedPage2Actor = (actors) => {
+  const certPageActor = actors.find((actor) => actor.did === author)
   assert(
-    feedPage1.body.feed.map((row) => row.uri).join(',') ===
-      skeletonPage1.body.feed.map((row) => row.uri).join(','),
-    'hydrated page 1 rows must match skeleton rows',
+    certPageActor?.displayName === 'Smoke Author' &&
+      certPageActor?.avatar === 'https://example.com/avatar.png' &&
+      certPageActor?.isOrganization === true,
+    'hydrated page 2 must include the author actor view',
   )
+}
+
+const assertHydratedPage2Records = (records) => {
+  const page2Types = new Set(records.map((record) => record.$type))
   assert(
-    Array.isArray(feedPage1.body.actors) && feedPage1.body.actors.length >= 1,
-    'hydrated page 1 must include actors',
+    page2Types.has('org.hypercerts.view.defs#activityRecordView') &&
+      page2Types.has('org.hypercerts.view.defs#collectionRecordView'),
+    'hydrated page 2 must include activityRecordView and collectionRecordView',
   )
-  assert(
-    Array.isArray(feedPage1.body.records) && feedPage1.body.records.length >= 2,
-    'hydrated page 1 must include records',
-  )
-  assert(
-    typeof feedPage1.body.cursor === 'string',
-    'hydrated page 1 must return a cursor',
-  )
-  const feedActor = feedPage1.body.actors.find((actor) => actor.did === author)
-  assert(
-    feedActor?.displayName === 'Smoke Author' &&
-      feedActor?.avatar === 'https://example.com/avatar.png' &&
-      feedActor?.isOrganization === true,
-    'hydrated page 1 must include the author actor view',
-  )
-  const page1Types = new Set(
-    feedPage1.body.records.map((record) => record.$type),
-  )
-  assert(
-    page1Types.has('org.hypercerts.view.defs#activityRecordView') &&
-      page1Types.has('org.hypercerts.view.defs#collectionRecordView'),
-    'hydrated page 1 must include activityRecordView and collectionRecordView',
-  )
-  const activityRecordView = feedPage1.body.records.find(
+  const activityRecordView = records.find(
     (record) => record.$type === 'org.hypercerts.view.defs#activityRecordView',
   )
   assert(
@@ -499,7 +818,7 @@ const assertHydratedFeedPage1 = async (
       activityRecordView?.image?.$type === 'org.hypercerts.defs#smallImage',
     'activityRecordView must include title, locationCount, and smallImage',
   )
-  const collectionRecordView = feedPage1.body.records.find(
+  const collectionRecordView = records.find(
     (record) =>
       record.$type === 'org.hypercerts.view.defs#collectionRecordView',
   )
@@ -509,12 +828,24 @@ const assertHydratedFeedPage1 = async (
       collectionRecordView?.itemCount === 2,
     'collectionRecordView must include title, collectionType, and itemCount',
   )
+}
+
+const assertCertifiedHydratedPage2 = (body, skeletonBody) => {
   assert(
-    !JSON.stringify(feedPage1.body).includes('secretField') &&
-      !JSON.stringify(feedPage1.body).includes('must-not-leak'),
-    'hydrated response must not expose raw record JSON',
+    sameMembers(body.feed, skeletonBody.feed) &&
+      body.cursor === skeletonBody.cursor,
+    'hydrated page 2 feed rows and cursor must match the skeleton',
   )
-  return feedPage1
+  assert(
+    Array.isArray(body.actors) && body.actors.length >= 1,
+    'hydrated page 2 must include actors',
+  )
+  assert(
+    Array.isArray(body.records) && body.records.length === 2,
+    'hydrated page 2 must include activity and collection records',
+  )
+  assertHydratedPage2Actor(body.actors)
+  assertHydratedPage2Records(body.records)
 }
 
 const assertHydratedFeedPage2 = async (
@@ -522,6 +853,7 @@ const assertHydratedFeedPage2 = async (
   feedSchema,
   request,
   feedPage1,
+  skeletonPage2,
 ) => {
   const feedPage2 = await callHttp(
     baseUrl,
@@ -532,19 +864,54 @@ const assertHydratedFeedPage2 = async (
   )
   assert(feedPage2.status === 200, 'hydrated page 2 must return 200')
   validateBody(feedSchema, 'getFeed page 2', feedPage2.body)
+  assertCertifiedHydratedPage2(feedPage2.body, skeletonPage2.body)
+  return feedPage2
+}
+
+const assertCertifiedHydratedPage3 = (body, seeded) => {
   assert(
-    feedPage2.body.feed.length === 1 &&
-      feedPage2.body.feed[0].kind === 'update',
-    'hydrated page 2 must return the update row',
+    body.feed.length === 1 &&
+      body.feed[0].kind === 'update' &&
+      body.feed[0].uri === seeded.update &&
+      body.cursor === undefined,
+    'hydrated page 3 must return the update row',
   )
-  const updateRecordView = feedPage2.body.records.find(
+  const updateRecordView = body.records.find(
     (record) => record.$type === 'org.hypercerts.view.defs#updateRecordView',
   )
   assert(
     updateRecordView?.title === 'Smoke update' &&
-      updateRecordView?.target?.uri ===
-        `at://${author}/org.hypercerts.claim.activity/activity-${suffix}`,
+      updateRecordView?.target?.uri === seeded.activity,
     'updateRecordView must include title and target strongRef',
+  )
+}
+
+const assertHydratedFeedPage3 = async (
+  baseUrl,
+  feedSchema,
+  request,
+  feedPage2,
+  seeded,
+) => {
+  const feedPage3 = await callHttp(
+    baseUrl,
+    'getFeed certified page 3',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeed',
+    { ...request, cursor: feedPage2.body.cursor },
+  )
+  assert(feedPage3.status === 200, 'hydrated page 3 must return 200')
+  validateBody(feedSchema, 'getFeed page 3', feedPage3.body)
+  assertCertifiedHydratedPage3(feedPage3.body, seeded)
+  return feedPage3
+}
+
+const assertNoRawRecordLeak = (pages) => {
+  const serialized = JSON.stringify(pages)
+  assert(
+    !serialized.includes('secretField') &&
+      !serialized.includes('must-not-leak'),
+    'hydrated response must not expose raw record JSON',
   )
 }
 
@@ -578,6 +945,413 @@ const assertFollowingActivityFeed = async (
         record.title === 'Smoke update',
     ),
     'following-activity must hydrate the updateRecordView',
+  )
+}
+
+const assertProjectFollowPage1 = (body, seeded) => {
+  assert(
+    body.feed.length === 1 &&
+      body.feed[0].$type === 'org.hypercerts.view.defs#groupView' &&
+      body.feed[0].kind === 'project-follow' &&
+      body.feed[0].anchor === 'subject' &&
+      body.feed[0].count === 12,
+    'project-follow group must be subject-anchored with exact count 12',
+  )
+  const projectGroup = body.feed[0]
+  assert(
+    sameMembers(projectGroup.subjects, [{ ref: recordRef(seeded.collection) }]),
+    'subject-anchored group subjects must contain the one shared record ref',
+  )
+  assert(
+    sameMembers(
+      projectGroup.actors.map((member) => member.ref),
+      strangerActors.slice(0, 10).map(accountRef),
+    ),
+    'subject-anchored group actors must be capped at 10 newest distinct refs',
+  )
+  assert(
+    projectGroup.from === '2024-07-21T11:39:00.000000Z' &&
+      projectGroup.sortAt === '2024-07-21T11:50:00.000000Z',
+    'project-follow group must carry oldest from and newest sortAt',
+  )
+  assert(
+    typeof body.cursor === 'string',
+    'project-follow page 1 must return a cursor',
+  )
+  assert(
+    sameSet(
+      body.actors.map((actor) => actor.did),
+      strangerActors.slice(0, 10),
+    ),
+    'project-follow page 1 must hydrate only the capped group actor refs',
+  )
+  assert(
+    body.records.length === 1 &&
+      body.records[0].$type === 'org.hypercerts.view.defs#recordViewBasic' &&
+      body.records[0].uri === seeded.collection &&
+      body.records[0].cid === cid,
+    'project-follow page 1 must hydrate only the emitted project record',
+  )
+}
+
+const assertProjectFollowPage2 = (body, seeded) => {
+  assert(
+    body.feed.length === 1 &&
+      body.feed[0].kind === 'project-follow' &&
+      body.feed[0].anchor === 'subject' &&
+      body.feed[0].count === 1 &&
+      sameMembers(body.feed[0].actors, [{ ref: accountRef(viewer) }]) &&
+      sameMembers(body.feed[0].subjects, [
+        { ref: recordRef(seeded.collection) },
+      ]) &&
+      body.cursor === undefined,
+    'project-follow page 2 must resume after the group and finish the stream',
+  )
+  assert(
+    sameSet(
+      body.actors.map((actor) => actor.did),
+      [viewer],
+    ),
+    'project-follow page 2 must hydrate the singleton actor',
+  )
+}
+
+const assertFollowingProjectFollow = async (
+  baseUrl,
+  feedSchema,
+  skeletonSchema,
+  seeded,
+) => {
+  const projectFollowRequest = {
+    feedId: 'following-activity',
+    viewerDid: viewer,
+    params: { $type: followingParamsType, kinds: ['project-follow'] },
+    limit: 1,
+  }
+  const projectPage1 = await callHttp(
+    baseUrl,
+    'getFeed following-activity grouped project-follow page 1',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeed',
+    projectFollowRequest,
+  )
+  assert(
+    projectPage1.status === 200,
+    'following-activity project-follow page 1 must return 200',
+  )
+  validateBody(
+    feedSchema,
+    'getFeed following-activity project-follow page 1',
+    projectPage1.body,
+  )
+  assertProjectFollowPage1(projectPage1.body, seeded)
+  const projectSkeleton1 = await callHttp(
+    baseUrl,
+    'getFeedSkeleton following-activity grouped project-follow page 1',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    projectFollowRequest,
+  )
+  assert(
+    projectSkeleton1.status === 200,
+    'project-follow skeleton page 1 must return 200',
+  )
+  validateBody(
+    skeletonSchema,
+    'getFeedSkeleton following-activity project-follow page 1',
+    projectSkeleton1.body,
+  )
+  assert(
+    sameMembers(projectSkeleton1.body.feed, projectPage1.body.feed) &&
+      projectSkeleton1.body.cursor === projectPage1.body.cursor,
+    'project-follow skeleton and hydrated grouped rows must match',
+  )
+  const projectPage2 = await callHttp(
+    baseUrl,
+    'getFeed following-activity grouped project-follow page 2',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeed',
+    { ...projectFollowRequest, cursor: projectPage1.body.cursor },
+  )
+  assert(projectPage2.status === 200, 'project-follow page 2 must return 200')
+  validateBody(
+    feedSchema,
+    'getFeed following-activity project-follow page 2',
+    projectPage2.body,
+  )
+  assertProjectFollowPage2(projectPage2.body, seeded)
+}
+
+const assertAccountFollowGroups = (body) => {
+  const feed = body.feed
+  assert(
+    feed.length === 3 &&
+      feed.every(
+        (row) =>
+          row.$type === 'org.hypercerts.view.defs#groupView' &&
+          row.kind === 'account-follow' &&
+          row.anchor === 'subject',
+      ),
+    'account-follow output must be three subject-anchored groups',
+  )
+  const accountGroup = feed[0]
+  assert(
+    accountGroup.count === 12 &&
+      sameMembers(accountGroup.subjects, [{ ref: accountRef(targetDid) }]) &&
+      sameMembers(
+        accountGroup.actors.map((member) => member.ref),
+        strangerActors.slice(0, 10).map(accountRef),
+      ) &&
+      accountGroup.from === '2024-07-21T12:39:00.000000Z' &&
+      accountGroup.sortAt === '2024-07-21T12:50:00.000000Z',
+    'account-follow hour 12 group must cap actors and keep exact count',
+  )
+  assert(
+    feed[1].count === 1 &&
+      sameMembers(feed[1].actors, [{ ref: accountRef(viewer) }]) &&
+      sameMembers(feed[1].subjects, [{ ref: accountRef(author) }]),
+    'account-follow hour 10 singleton group must name viewer and author',
+  )
+  assert(
+    feed[2].count === 1 &&
+      sameMembers(feed[2].actors, [{ ref: accountRef(viewer) }]) &&
+      sameMembers(feed[2].subjects, [{ ref: accountRef(targetDid) }]) &&
+      body.cursor === undefined,
+    'account-follow hour 7 singleton group must finish the stream',
+  )
+}
+
+const assertAccountFollowHydration = (body) => {
+  const accountActorDids = body.actors.map((actor) => actor.did)
+  assert(
+    sameSet(accountActorDids, [
+      viewer,
+      author,
+      targetDid,
+      ...strangerActors.slice(0, 10),
+    ]),
+    'account-follow hydration must include only emitted refs',
+  )
+  assert(
+    !accountActorDids.includes(strangerActors[10]) &&
+      !accountActorDids.includes(strangerActors[11]) &&
+      body.records.length === 0,
+    'account-follow hydration must exclude capped actors and have no records',
+  )
+}
+
+const assertFollowingAccountFollow = async (
+  baseUrl,
+  feedSchema,
+  skeletonSchema,
+) => {
+  const accountFollowRequest = {
+    feedId: 'following-activity',
+    viewerDid: viewer,
+    params: { $type: followingParamsType, kinds: ['account-follow'] },
+  }
+  const accountFeed = await callHttp(
+    baseUrl,
+    'getFeed following-activity grouped account-follow',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeed',
+    accountFollowRequest,
+  )
+  assert(
+    accountFeed.status === 200,
+    'following-activity account-follow getFeed must return 200',
+  )
+  validateBody(
+    feedSchema,
+    'getFeed following-activity account-follow',
+    accountFeed.body,
+  )
+  assertAccountFollowGroups(accountFeed.body)
+  assertAccountFollowHydration(accountFeed.body)
+  const accountSkeleton = await callHttp(
+    baseUrl,
+    'getFeedSkeleton following-activity grouped account-follow',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    accountFollowRequest,
+  )
+  assert(
+    accountSkeleton.status === 200,
+    'account-follow skeleton must return 200',
+  )
+  validateBody(
+    skeletonSchema,
+    'getFeedSkeleton following-activity account-follow',
+    accountSkeleton.body,
+  )
+  assert(
+    sameMembers(accountSkeleton.body.feed, accountFeed.body.feed) &&
+      accountSkeleton.body.cursor === undefined,
+    'account-follow skeleton and hydrated grouped rows must match',
+  )
+}
+
+const scanFeedTotal = (feed) => feed.reduce((sum, row) => sum + row.count, 0)
+
+const assertScanHour12Group = (group) => {
+  assert(
+    group.$type === 'org.hypercerts.view.defs#groupView' &&
+      group.kind === 'endorsement' &&
+      group.anchor === 'actor' &&
+      group.count === 1 &&
+      sameMembers(group.actors, [{ ref: accountRef(scanAuthor) }]) &&
+      sameMembers(group.subjects, [{ ref: accountRef(scanHour12Subject) }]) &&
+      group.from === '2024-07-21T12:00:00.000000Z' &&
+      group.sortAt === '2024-07-21T12:00:00.000000Z',
+    'scan-cap page 1 must start with the complete hour-12 group',
+  )
+}
+
+const assertScanHour11Group = (
+  group,
+  newestIndex,
+  oldestIndex,
+  count,
+  message,
+) => {
+  assert(
+    group.$type === 'org.hypercerts.view.defs#groupView' &&
+      group.kind === 'endorsement' &&
+      group.anchor === 'actor' &&
+      group.count === count &&
+      sameMembers(group.actors, [{ ref: accountRef(scanAuthor) }]) &&
+      sameMembers(
+        group.subjects.map((member) => member.ref),
+        scanSubjects.slice(newestIndex, newestIndex + 10).map(accountRef),
+      ) &&
+      group.sortAt === scanSortAt(newestIndex) &&
+      group.from === scanSortAt(oldestIndex),
+    message,
+  )
+}
+
+const assertScanPage1 = (body) => {
+  assert(
+    Array.isArray(body.feed) && body.feed.length === 10,
+    'scan-cap page 1 must return the hour-12 group plus nine complete hour-11 groups',
+  )
+  const [scanHour12Group, ...scanPage1Hour11Groups] = body.feed
+  assertScanHour12Group(scanHour12Group)
+  assert(
+    scanPage1Hour11Groups.length === 9,
+    'scan-cap page 1 must contain nine complete hour-11 groups',
+  )
+  for (const [groupIndex, group] of scanPage1Hour11Groups.entries()) {
+    const newestIndex = groupIndex * 200
+    const oldestIndex = newestIndex + 199
+    assertScanHour11Group(
+      group,
+      newestIndex,
+      oldestIndex,
+      200,
+      `scan-cap page 1 group ${String(groupIndex + 1)} must cover hour-11 rows ${String(newestIndex)} through ${String(oldestIndex)}`,
+    )
+  }
+}
+
+const assertScanPage1Cursor = (body) => {
+  assert(
+    typeof body.cursor === 'string',
+    'scan-cap page 1 must return a cursor on the last complete underlying row',
+  )
+  const cursor = JSON.parse(
+    Buffer.from(body.cursor, 'base64url').toString('utf8'),
+  )
+  const lastCompleteIndex = 9 * 200 - 1
+  assert(
+    cursor.version === 1 &&
+      cursor.feedId === 'certified-network' &&
+      cursor.value?.value === scanSortAt(lastCompleteIndex) &&
+      cursor.value?.uri === scanAwardUri(lastCompleteIndex),
+    'scan-cap page 1 cursor must sit on the last row of the ninth complete hour-11 group',
+  )
+}
+
+const assertScanPage2 = (body) => {
+  assert(
+    Array.isArray(body.feed) && body.feed.length === 2,
+    'scan-cap page 2 must return the remaining complete hour-11 groups',
+  )
+  const [scanPage2FirstGroup, scanPage2LastGroup] = body.feed
+  assertScanHour11Group(
+    scanPage2FirstGroup,
+    1800,
+    1999,
+    200,
+    'scan-cap page 2 first group must resume the dropped hour-11 run without splitting it',
+  )
+  assert(
+    scanPage2LastGroup.$type === 'org.hypercerts.view.defs#groupView' &&
+      scanPage2LastGroup.kind === 'endorsement' &&
+      scanPage2LastGroup.anchor === 'actor' &&
+      scanPage2LastGroup.count === 100 &&
+      sameMembers(scanPage2LastGroup.actors, [
+        { ref: accountRef(scanAuthor) },
+      ]) &&
+      sameMembers(
+        scanPage2LastGroup.subjects.map((member) => member.ref),
+        scanSubjects.slice(2000, 2010).map(accountRef),
+      ) &&
+      scanPage2LastGroup.sortAt === scanSortAt(2000) &&
+      scanPage2LastGroup.from === scanSortAt(2099) &&
+      body.cursor === undefined,
+    'scan-cap page 2 tail must close the remaining 100 hour-11 rows and finish the stream',
+  )
+}
+
+const assertScanCapFallback = async (
+  baseUrl,
+  skeletonSchema,
+  certifiedParams,
+) => {
+  const scanCapRequest = {
+    feedId: 'certified-network',
+    viewerDid: scanViewer,
+    params: certifiedParams,
+  }
+  const scanPage1 = await callHttp(
+    baseUrl,
+    'getFeedSkeleton certified scan-cap fallback page 1',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    scanCapRequest,
+  )
+  assert(scanPage1.status === 200, 'scan-cap page 1 must return 200')
+  validateBody(
+    skeletonSchema,
+    'getFeedSkeleton scan-cap page 1',
+    scanPage1.body,
+  )
+  assertScanPage1(scanPage1.body)
+  const scanPage1Total = scanFeedTotal(scanPage1.body.feed)
+  assert(
+    scanPage1Total === 1801,
+    'scan-cap page 1 must drop the incomplete 199-item trailing group from its counts',
+  )
+  assertScanPage1Cursor(scanPage1.body)
+  const scanPage2 = await callHttp(
+    baseUrl,
+    'getFeedSkeleton certified scan-cap fallback page 2',
+    'POST',
+    '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    { ...scanCapRequest, cursor: scanPage1.body.cursor },
+  )
+  assert(scanPage2.status === 200, 'scan-cap page 2 must return 200')
+  validateBody(
+    skeletonSchema,
+    'getFeedSkeleton scan-cap page 2',
+    scanPage2.body,
+  )
+  assertScanPage2(scanPage2.body)
+  const scanPage2Total = scanFeedTotal(scanPage2.body.feed)
+  assert(
+    scanPage1Total + scanPage2Total === SCAN_HOUR_11_COUNT + 1,
+    'scan-cap pages must partition every seeded item exactly once with exact group counts',
   )
 }
 
@@ -702,7 +1476,8 @@ const main = async () => {
   let server
   let seededUris = []
   try {
-    seededUris = (await seedDatabase(pool)).seededUris
+    const seeded = await seedDatabase(pool)
+    seededUris = seeded.seededUris
     log('seeded disposable HappyView schema and synthetic records')
 
     const port = await reservePort()
@@ -728,35 +1503,57 @@ const main = async () => {
       params: certifiedParams,
       limit: 2,
     }
-    const skeletonPage1 = await assertSkeletonPages(
+    const skeletonPages = await assertSkeletonPages(
       server.baseUrl,
       skeletonSchema,
       skeletonRequest,
+      seeded,
     )
     const feedPage1 = await assertHydratedFeedPage1(
       server.baseUrl,
       feedSchema,
-      skeletonPage1,
+      skeletonPages.skeletonPage1,
       skeletonRequest,
     )
-    await assertHydratedFeedPage2(
+    const feedPage2 = await assertHydratedFeedPage2(
       server.baseUrl,
       feedSchema,
       skeletonRequest,
       feedPage1,
+      skeletonPages.skeletonPage2,
     )
+    const feedPage3 = await assertHydratedFeedPage3(
+      server.baseUrl,
+      feedSchema,
+      skeletonRequest,
+      feedPage2,
+      seeded,
+    )
+    assertNoRawRecordLeak([feedPage1.body, feedPage2.body, feedPage3.body])
     const followingParams = { $type: followingParamsType, kinds: ['update'] }
     await assertFollowingActivityFeed(
       server.baseUrl,
       feedSchema,
       followingParams,
     )
+    await assertFollowingProjectFollow(
+      server.baseUrl,
+      feedSchema,
+      skeletonSchema,
+      seeded,
+    )
+    await assertFollowingAccountFollow(
+      server.baseUrl,
+      feedSchema,
+      skeletonSchema,
+    )
+    await assertScanCapFallback(server.baseUrl, skeletonSchema, certifiedParams)
     await assertErrorResponses(
       server.baseUrl,
       skeletonRequest,
       certifiedParams,
       followingParams,
-      skeletonPage1,
+      skeletonPages.skeletonPage1,
     )
 
     log('SMOKE PASS')
