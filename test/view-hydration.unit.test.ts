@@ -1,5 +1,6 @@
 import { jsonToLex, l, type JsonObject } from '@atproto/lex'
 import type { QueryResultRow } from 'pg'
+import pino from 'pino'
 import { describe, expect, it, vi } from 'vitest'
 
 import { buildActorViewBasic } from '../src/views/actor-views.js'
@@ -1160,7 +1161,7 @@ describe('ViewHydratedFeedService', () => {
     expectValidFeedOutput({ ...output, feed: skeleton.feed })
   })
 
-  it('falls back to generic record reading when the feed hydrator rejects', async () => {
+  it('falls back to generic record reading and logs when the feed hydrator rejects', async () => {
     const rows = [itemRow(activityUri)]
     const activityContext = recordContext(
       activityUri,
@@ -1174,10 +1175,11 @@ describe('ViewHydratedFeedService', () => {
     const records = new FakeRecordReader(
       new Map([[activityUri, activityContext]]),
     )
-    const hydrateRecords = vi.fn(() =>
-      Promise.reject(new Error('custom hydration failed')),
-    )
+    const hydrationError = new Error('custom hydration failed')
+    const hydrateRecords = vi.fn(() => Promise.reject(hydrationError))
     const build = vi.fn(() => undefined)
+    const logger = pino({ enabled: false })
+    const warn = vi.spyOn(logger, 'warn')
     const { resolved } = resolvedFor(
       rows,
       {
@@ -1188,11 +1190,19 @@ describe('ViewHydratedFeedService', () => {
       [{ $type: customViewType, build, validate: customRecordViewSchema }],
       hydrateRecords,
     )
-    const output = await new ViewHydratedFeedService(actors, records).getFeed(
-      resolved,
-    )
+    const output = await new ViewHydratedFeedService(
+      actors,
+      records,
+      logger,
+    ).getFeed(resolved)
 
     expect(hydrateRecords).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(
+      { err: hydrationError, feedId: CERTIFIED_NETWORK_FEED_ID },
+      'view feed custom record hydration failed; falling back to generic record read',
+    )
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(activityUri)
     expect(records.calls).toEqual([[activityUri]])
     expect(build).not.toHaveBeenCalled()
     expect(output.records).toEqual([

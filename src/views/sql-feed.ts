@@ -1,3 +1,5 @@
+import { performance } from 'node:perf_hooks'
+
 import type { QueryResultRow } from 'pg'
 
 import {
@@ -17,6 +19,7 @@ import type {
   ViewFeedPageRequest,
   ViewFeedParamsParser,
   ViewFeedRow,
+  ViewKind,
 } from './types.js'
 
 /** Options shared by every production view feed factory used by the generated registry. */
@@ -32,9 +35,16 @@ export interface ViewSqlQueryExecutor<Row extends QueryResultRow> {
   ): Promise<{ readonly rows: readonly Row[] }>
 }
 
+/** Metrics operations recorded by one view feed page load. */
+export interface ViewSqlMetrics {
+  observeDatabase(operation: 'view', durationSeconds: number): void
+  observeResult(kinds: readonly ViewKind[]): void
+}
+
 /** Runtime dependencies for one registered view feed. */
 export interface ViewSqlRuntime<Row extends QueryResultRow> {
   readonly database: ViewSqlQueryExecutor<Row>
+  readonly metrics?: ViewSqlMetrics
 }
 
 export interface ViewSqlFeedDefinition<
@@ -104,7 +114,16 @@ export const defineSqlViewFeed = <
           ? groupingLimits.maxScanRows
           : request.limit + 1
       const values = definition.bind({ request, cursor, fetchLimit })
-      const result = await runtime.database.query(definition.sql, values)
+      const startedAt = performance.now()
+      let result: { readonly rows: readonly Row[] }
+      try {
+        result = await runtime.database.query(definition.sql, values)
+      } finally {
+        runtime.metrics?.observeDatabase(
+          'view',
+          (performance.now() - startedAt) / 1_000,
+        )
+      }
       if (result.rows.length > fetchLimit) {
         throw new Error(
           `View feed query for ${JSON.stringify(definition.id)} returned ${String(result.rows.length)} rows after requesting at most ${String(fetchLimit)}; apply the registered limit inside the SQL statement.`,
@@ -116,6 +135,7 @@ export const defineSqlViewFeed = <
         const hasNext = mapped.length > request.limit
         const selected = hasNext ? mapped.slice(0, request.limit) : mapped
         const rows = selected.map((row) => ({ type: 'item' as const, row }))
+        runtime.metrics?.observeResult(selected.map((row) => row.kind))
         const last = selected.at(-1)
         return {
           rows,
@@ -137,6 +157,11 @@ export const defineSqlViewFeed = <
         limit: request.limit,
         grouping,
       })
+      runtime.metrics?.observeResult(
+        grouped.entries.map((entry) =>
+          entry.type === 'item' ? entry.row.kind : entry.kind,
+        ),
+      )
       return {
         rows: grouped.entries,
         ...(grouped.nextPosition === undefined

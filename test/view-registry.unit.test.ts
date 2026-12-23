@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { l } from '@atproto/lex'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { FeedError, FeedErrorCode } from '../src/feed/errors.js'
 import { $output as describeOutput } from '../src/lexicons/org/hypercerts/view/describeViews.js'
@@ -280,6 +280,37 @@ describe('ViewFeedRegistry', () => {
     expect(() => new ViewFeedRegistry([duplicate])).toThrow(
       'configures duplicate customRecordViews for "org.hypercerts.view.test#customRecordView"',
     )
+  })
+
+  it('forwards optional view metrics to registered feed loaders', async () => {
+    const observeDatabase = vi.fn()
+    const observeResult = vi.fn()
+    const registry = createRegisteredViewRegistry(
+      {
+        query: () =>
+          Promise.resolve({
+            rows: [],
+            command: 'SELECT',
+            rowCount: 0,
+            oid: 0,
+            fields: [],
+          }),
+      },
+      {
+        trustedQualityLabelerDids: [],
+        metrics: { observeDatabase, observeResult },
+      },
+    )
+    const feed = registry.get('certified-network')
+
+    await feed.loadPage({
+      viewerDid: 'did:plc:viewer',
+      params: { kinds: [] },
+      limit: 20,
+    })
+
+    expect(observeDatabase).toHaveBeenCalledWith('view', expect.any(Number))
+    expect(observeResult).toHaveBeenCalledWith([])
   })
 
   it('preserves caller registration order in describeViews', () => {

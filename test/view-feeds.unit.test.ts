@@ -1,10 +1,14 @@
 import type { QueryResultRow } from 'pg'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { encodeCursor, timestampUriCursor } from '../src/feed/cursor.js'
 import { FEED_COLLECTIONS } from '../src/feed/types.js'
-import type { ViewSqlQueryExecutor } from '../src/views/sql-feed.js'
-import type { ViewFeedRow } from '../src/views/types.js'
+import {
+  defineSqlViewFeed,
+  type ViewSqlMetrics,
+  type ViewSqlQueryExecutor,
+} from '../src/views/sql-feed.js'
+import type { ViewFeedRow, ViewGroupingConfig } from '../src/views/types.js'
 import {
   CERTIFIED_NETWORK_FEED_ID,
   CERTIFIED_NETWORK_GROUPING,
@@ -686,5 +690,128 @@ describe('following-activity feed config', () => {
         cursor: wrongCursor,
       }),
     ).rejects.toMatchObject({ code: 'InvalidCursor' })
+  })
+})
+
+describe('defineSqlViewFeed metrics', () => {
+  type MetricsRow = QueryResultRow & {
+    readonly uri: string
+    readonly kind: 'cert' | 'endorsement'
+  }
+
+  const createMetrics = (): {
+    readonly recorder: ViewSqlMetrics
+    readonly observeDatabase: ReturnType<
+      typeof vi.fn<ViewSqlMetrics['observeDatabase']>
+    >
+    readonly observeResult: ReturnType<
+      typeof vi.fn<ViewSqlMetrics['observeResult']>
+    >
+  } => {
+    const observeDatabase = vi.fn<ViewSqlMetrics['observeDatabase']>()
+    const observeResult = vi.fn<ViewSqlMetrics['observeResult']>()
+    return {
+      recorder: { observeDatabase, observeResult },
+      observeDatabase,
+      observeResult,
+    }
+  }
+
+  const createFeed = (
+    database: ViewSqlQueryExecutor<MetricsRow>,
+    metrics: ViewSqlMetrics,
+    grouping?: ViewGroupingConfig,
+  ) =>
+    defineSqlViewFeed<MetricsRow>(
+      { database, metrics },
+      {
+        id: 'metrics-feed',
+        description: 'Metrics test feed',
+        requiresViewer: false,
+        paramsType: 'org.hypercerts.view.test#metricsParams',
+        acceptedParams: [],
+        supportedKinds: ['cert', 'endorsement'],
+        defaultLimit: 20,
+        maxLimit: 50,
+        recordViews: { shared: [], custom: [] },
+        ...(grouping === undefined ? {} : { grouping }),
+        parseParams: () => ({ kinds: [] }),
+        sql: 'SELECT 1',
+        bind: () => [],
+        mapRow: (row) => ({
+          uri: row.uri,
+          actorDid,
+          kind: row.kind,
+          sortAt: sortValue,
+        }),
+      },
+    )
+
+  it('records query duration and emitted item kinds for a successful page', async () => {
+    const rows: MetricsRow[] = [
+      { uri: `${targetUri}-1`, kind: 'cert' },
+      { uri: `${targetUri}-2`, kind: 'endorsement' },
+    ]
+    const database: ViewSqlQueryExecutor<MetricsRow> = {
+      query: () => Promise.resolve({ rows }),
+    }
+    const { recorder, observeDatabase, observeResult } = createMetrics()
+
+    const page = await createFeed(database, recorder).loadPage({
+      params: { kinds: [] },
+      limit: 1,
+    })
+
+    expect(page.rows).toHaveLength(1)
+    expect(observeDatabase).toHaveBeenCalledTimes(1)
+    expect(observeDatabase).toHaveBeenCalledWith('view', expect.any(Number))
+    expect(observeResult).toHaveBeenCalledTimes(1)
+    expect(observeResult).toHaveBeenCalledWith(['cert'])
+  })
+
+  it('records emitted group kinds for a grouped page', async () => {
+    const rows: MetricsRow[] = [
+      { uri: `${targetUri}-1`, kind: 'endorsement' },
+      { uri: `${targetUri}-2`, kind: 'endorsement' },
+    ]
+    const database: ViewSqlQueryExecutor<MetricsRow> = {
+      query: () => Promise.resolve({ rows }),
+    }
+    const { recorder, observeResult } = createMetrics()
+
+    const page = await createFeed(database, recorder, {
+      window: 'hour',
+      rules: [{ kind: 'endorsement', anchor: 'actor' }],
+    }).loadPage({
+      params: { kinds: [] },
+      limit: 20,
+    })
+
+    expect(page.rows).toHaveLength(1)
+    expect(page.rows[0]).toMatchObject({
+      type: 'group',
+      kind: 'endorsement',
+    })
+    expect(observeResult).toHaveBeenCalledTimes(1)
+    expect(observeResult).toHaveBeenCalledWith(['endorsement'])
+  })
+
+  it('records query duration but no result when the query fails', async () => {
+    const queryError = new Error('view query failed')
+    const database: ViewSqlQueryExecutor<MetricsRow> = {
+      query: () => Promise.reject(queryError),
+    }
+    const { recorder, observeDatabase, observeResult } = createMetrics()
+
+    await expect(
+      createFeed(database, recorder).loadPage({
+        params: { kinds: [] },
+        limit: 20,
+      }),
+    ).rejects.toBe(queryError)
+
+    expect(observeDatabase).toHaveBeenCalledTimes(1)
+    expect(observeDatabase).toHaveBeenCalledWith('view', expect.any(Number))
+    expect(observeResult).not.toHaveBeenCalled()
   })
 })

@@ -1,4 +1,5 @@
 import type { $Typed, AtUriString, CidString, DidString } from '@atproto/lex'
+import type { Logger } from 'pino'
 
 import {
   accountRef as accountRefSchema,
@@ -144,6 +145,7 @@ export class ViewHydratedFeedService implements ViewFeedReader {
   constructor(
     private readonly actors: ViewActorReader,
     private readonly records: ViewRecordReader,
+    private readonly logger?: Pick<Logger, 'warn'>,
   ) {}
 
   async getFeed(resolved: ResolvedViewFeedRequest): Promise<ViewGetFeedOutput> {
@@ -202,7 +204,11 @@ export class ViewHydratedFeedService implements ViewFeedReader {
             ? {}
             : { customRecordViews: resolved.feed.customRecordViews }),
         }
-      } catch {
+      } catch (error) {
+        this.logger?.warn(
+          { err: error, feedId: resolved.feed.id },
+          'view feed custom record hydration failed; falling back to generic record read',
+        )
         return { records: await this.records.getByUris(uris) }
       }
     }
