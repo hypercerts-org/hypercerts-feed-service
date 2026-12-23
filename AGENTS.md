@@ -39,6 +39,7 @@ npm run changeset:empty        # add a no-version-bump fragment
 npm run check                  # strict TypeScript check
 npm test                       # unit tests; equivalent to npm run test:unit
 npm run build                  # codegen, compile, copy SQL, smoke-load production adapters
+npm run smoke:views            # after build; HTTP smoke against SMOKE_DATABASE_URL disposable DB
 ```
 
 Integration tests require an explicitly chosen empty disposable PostgreSQL 16+ database:
@@ -111,6 +112,7 @@ Ownership:
 - `src/hydration/service.ts` directly coordinates source validation, omission of invalid selected sources, DID discovery, at most one identity batch, identity projection, total view construction, and output ordering. It must not call the public skeleton service.
 - `src/hydration/identity.ts` owns the batched current Certified-profile query and returns one context per requested DID.
 - `src/hydration/validation.ts` owns strict source/profile validation. `src/hydration/views.ts` owns pure identity precedence and kind-specific view construction. Neither performs I/O.
+- `src/views/` owns view feed dispatch, request resolution, selection, and bounded actor/record hydration. Feed configs may add `customRecordViews` builders that must match `recordViews.custom`; shared code validates each produced view with that feed's generated Lexicon validator and falls back to the shared typed view or `recordViewBasic`, with no feed-specific branches.
 - `src/database.ts` is the only PostgreSQL pool owner.
 - `src/metrics.ts` owns an isolated Prometheus registry with bounded labels.
 

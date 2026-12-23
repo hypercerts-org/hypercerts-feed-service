@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
 
+import { l } from '@atproto/lex'
+
 import { describe, expect, it } from 'vitest'
 
 import { FeedError, FeedErrorCode } from '../src/feed/errors.js'
@@ -9,7 +11,10 @@ import {
   createRegisteredViewRegistry,
   type ViewFeedDatabase,
 } from '../src/views/registered.js'
-import type { ViewFeedConfig } from '../src/views/types.js'
+import type {
+  ViewCustomRecordViewDefinition,
+  ViewFeedConfig,
+} from '../src/views/types.js'
 
 type JsonObject = Record<string, unknown>
 
@@ -242,6 +247,38 @@ describe('ViewFeedRegistry', () => {
 
     expect(() => new ViewFeedRegistry([feedWithoutParser])).toThrow(
       'View feed registry entry "certified-network" declares paramsType "org.hypercerts.view.certified-network#params" without parseParams; configure that feed\'s params parser and normalizer before registering it.',
+    )
+  })
+
+  it('requires configured custom record view builders to match recordViews.custom', () => {
+    const customRecordView: ViewCustomRecordViewDefinition = {
+      $type: 'org.hypercerts.view.test#customRecordView',
+      build: () => undefined,
+      validate: l.typedObject(
+        'org.hypercerts.view.test',
+        'customRecordView',
+        l.object({ uri: l.string() }),
+      ),
+    }
+    const mismatched = {
+      ...expectationFeed('custom-feed'),
+      customRecordViews: [customRecordView],
+    }
+
+    expect(() => new ViewFeedRegistry([mismatched])).toThrow(
+      'View feed registry entry "custom-feed" configures customRecordViews for "org.hypercerts.view.test#customRecordView" without listing it in recordViews.custom; add that $type to recordViews.custom so describeViews advertises it, or remove the builder.',
+    )
+
+    const duplicate = {
+      ...expectationFeed('custom-feed'),
+      recordViews: {
+        shared: [],
+        custom: ['org.hypercerts.view.test#customRecordView'],
+      },
+      customRecordViews: [customRecordView, customRecordView],
+    }
+    expect(() => new ViewFeedRegistry([duplicate])).toThrow(
+      'configures duplicate customRecordViews for "org.hypercerts.view.test#customRecordView"',
     )
   })
 

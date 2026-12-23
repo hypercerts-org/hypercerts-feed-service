@@ -207,6 +207,9 @@ describe('HTTP application', () => {
       endpoints: [
         '/xrpc/org.hypercerts.feed.getFeedSkeleton',
         '/xrpc/org.hypercerts.feed.getFeed',
+        '/xrpc/org.hypercerts.view.getFeedSkeleton',
+        '/xrpc/org.hypercerts.view.getFeed',
+        '/xrpc/org.hypercerts.view.describeViews',
       ],
     })
     const metricText = await metrics.registry.metrics()
