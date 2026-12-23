@@ -1,0 +1,116 @@
+{
+  "lexicon": 1,
+  "id": "org.hypercerts.view.getFeed",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Builds an ordered feed page for a registered feed from its current indexed state. Authentication is optional: a verified service-auth issuer is the viewer; anonymous viewer-scoped requests must provide viewerDid, and a supplied viewerDid must match a verified issuer. Returns item rows plus the display views for the accounts and records the page names.",
+      "errors": [
+        {
+          "name": "InvalidRequest",
+          "description": "The request or the selected feed's parameters are malformed or semantically invalid."
+        },
+        {
+          "name": "AuthenticationRequired",
+          "description": "Presented authorization is invalid, expired, for the wrong audience or endpoint, or replayed; no anonymous fallback is applied."
+        },
+        {
+          "name": "UnsupportedFeed",
+          "description": "The requested feed identifier is not registered by this service."
+        },
+        {
+          "name": "InvalidCursor",
+          "description": "The cursor is invalid or incompatible with the selected feed."
+        },
+        {
+          "name": "InternalError",
+          "description": "The service encountered an internal error."
+        }
+      ],
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["feedId"],
+          "properties": {
+            "feedId": {
+              "type": "string",
+              "maxLength": 512,
+              "description": "Identifier of the registered feed to execute. Unknown identifiers return UnsupportedFeed."
+            },
+            "viewerDid": {
+              "type": "string",
+              "format": "did",
+              "maxLength": 256,
+              "description": "Viewer DID. Anonymous viewer-scoped requests must provide it; authenticated requests use the verified service-auth issuer and may omit it, but a supplied value must match the issuer."
+            },
+            "params": {
+              "type": "union",
+              "closed": false,
+              "refs": [],
+              "description": "Feed-owned parameters. When supplied, params must carry a feed-owned $type from the selected feed's lexicon; the shared contract defines no params shape."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Maximum number of feed rows to return. The selected feed determines the default and may enforce a lower maximum."
+            },
+            "cursor": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "Opaque cursor returned by a previous request for this feed."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "description": "Returns ordered feed rows, the display views for the accounts and records the page names, and an optional cursor for the next page.",
+          "type": "object",
+          "required": ["feed", "actors", "records"],
+          "properties": {
+            "feed": {
+              "type": "array",
+              "items": {
+                "type": "union",
+                "closed": false,
+                "refs": ["org.hypercerts.view.defs#itemView"]
+              },
+              "description": "Ordered feed rows. Each row is an item today; clients must tolerate unknown future $type values."
+            },
+            "actors": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "org.hypercerts.view.defs#actorViewBasic"
+              },
+              "description": "The basic view of every account the page names, once per DID, in no particular order. Rows refer to accounts by DID."
+            },
+            "records": {
+              "type": "array",
+              "items": {
+                "type": "union",
+                "closed": false,
+                "refs": [
+                  "org.hypercerts.view.defs#recordViewBasic",
+                  "org.hypercerts.view.defs#activityRecordView",
+                  "org.hypercerts.view.defs#collectionRecordView",
+                  "org.hypercerts.view.defs#updateRecordView",
+                  "org.hypercerts.view.defs#engagementView"
+                ]
+              },
+              "description": "The record view of every record the page names, once per URI, chosen by the feed. A feed emits at most one record view per URI: a feed-configured counts view such as org.hypercerts.view.defs#engagementView replaces the display view for that URI, and clients join the view to the row by URI. The union is open: clients must tolerate unknown $type values."
+            },
+            "cursor": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "Cursor for the next page. Omitted when no later page is known."
+            }
+          }
+        }
+      }
+    }
+  }
+}
