@@ -1,11 +1,26 @@
-import { mkdir, copyFile } from 'node:fs/promises'
+import { copyFile, mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const source = new URL('../src/feed/feed-query.sql', import.meta.url)
-const destination = new URL('../dist/feed/feed-query.sql', import.meta.url)
+import { discoverViewLexicons } from './view-lexicon-discovery.mjs'
 
-await mkdir(new URL('../dist/feed/', import.meta.url), { recursive: true })
-await copyFile(source, destination)
-await copyFile(
-  new URL('../src/feed/maearth-query.sql', import.meta.url),
-  new URL('../dist/feed/maearth-query.sql', import.meta.url),
-)
+const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
+
+const copySql = async (sourcePath, destinationPath) => {
+  await mkdir(join(destinationPath, '..'), { recursive: true })
+  await copyFile(
+    join(repositoryRoot, sourcePath),
+    join(repositoryRoot, destinationPath),
+  )
+}
+
+await copySql('src/feed/feed-query.sql', 'dist/src/feed/feed-query.sql')
+await copySql('src/feed/maearth-query.sql', 'dist/src/feed/maearth-query.sql')
+
+const { feedFolders } = await discoverViewLexicons(repositoryRoot)
+for (const folder of feedFolders) {
+  await copySql(
+    folder.queryPath,
+    join('dist', 'views', folder.feedName, 'query.sql'),
+  )
+}

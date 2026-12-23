@@ -1,0 +1,33 @@
+{
+  "lexicon": 1,
+  "id": "org.hypercerts.view.followingActivity",
+  "description": "Feed-owned parameters for the following-activity view feed.",
+  "defs": {
+    "followingParams": {
+      "type": "object",
+      "description": "Parameters for the following-activity view feed. The params object requires $type org.hypercerts.view.followingActivity#followingParams at runtime.",
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "description": "Item kinds to include. Omitted or empty selects every supported kind. The service deduplicates values and caps them at 16 kinds after deduplication; this array has no Lexicon maxLength so the cap lives in service code.",
+          "items": {
+            "type": "string",
+            "knownValues": [
+              "update",
+              "repost",
+              "project-follow",
+              "account-follow"
+            ],
+            "description": "One supported following-activity item kind."
+          }
+        },
+        "actorDid": {
+          "type": "string",
+          "format": "did",
+          "maxLength": 256,
+          "description": "Optional account DID that narrows activity within the viewer's Following scope. Does not select a public profile feed."
+        }
+      }
+    }
+  }
+}
