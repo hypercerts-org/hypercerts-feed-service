@@ -5,3 +5,4 @@ coverage/
 .pi-subagents/
 .env
 *.log
+src/views/registered.ts

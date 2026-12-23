@@ -4,7 +4,12 @@ import eslintConfigPrettier from 'eslint-config-prettier/flat'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
-const typedFiles = ['src/**/*.ts', 'test/**/*.ts', 'vitest.config.ts']
+const typedFiles = [
+  'src/**/*.ts',
+  'views/**/*.ts',
+  'test/**/*.ts',
+  'vitest.config.ts',
+]
 
 const unsafeTypeRules = Object.fromEntries(
   Object.keys(tseslint.plugin.rules)
@@ -116,7 +121,7 @@ export default [
     },
   },
   {
-    files: ['src/**/*.ts', 'test/**/*.ts'],
+    files: ['src/**/*.ts', 'views/**/*.ts', 'test/**/*.ts'],
     ignores: ['src/database.ts', 'test/**/*.integration.test.ts'],
     rules: {
       'no-restricted-imports': [
@@ -128,7 +133,7 @@ export default [
     },
   },
   {
-    files: ['src/**/*.ts'],
+    files: ['src/**/*.ts', 'views/**/*.ts'],
     ignores: ['src/database.ts', 'src/metrics.ts'],
     rules: {
       'no-restricted-imports': [

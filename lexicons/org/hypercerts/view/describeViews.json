@@ -1,0 +1,97 @@
+{
+  "lexicon": 1,
+  "id": "org.hypercerts.view.describeViews",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Lists the view feeds registered by this service in registration order. Public: requires no authentication and reads no feed data.",
+      "errors": [
+        {
+          "name": "InternalError",
+          "description": "The service encountered an internal error."
+        }
+      ],
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["views"],
+          "properties": {
+            "views": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#viewInfo"
+              },
+              "description": "Registered view feeds in registration order."
+            }
+          }
+        }
+      }
+    },
+    "viewInfo": {
+      "type": "object",
+      "required": ["id", "requiresViewer", "kinds", "params", "recordTypes"],
+      "description": "Public description of one registered view feed.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Registered feed identifier accepted by getFeed and getFeedSkeleton."
+        },
+        "description": {
+          "type": "string",
+          "description": "Human-readable description of the feed."
+        },
+        "requiresViewer": {
+          "type": "boolean",
+          "description": "Whether the feed requires a viewer identity from viewerDid or service authentication."
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "description": "Item kinds the feed accepts. Omitted or empty in a request selects every kind."
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#viewParam"
+          },
+          "description": "Parameters accepted by the feed's params object, in declaration order. The feed-owned params object also requires $type."
+        },
+        "paramsType": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Feed-owned params $type string accepted in params.$type, for example org.hypercerts.view.certifiedNetwork#networkParams. Omitted when the feed accepts no params."
+        },
+        "recordTypes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "description": "Full $type strings of every record view this feed can return in getFeed records[], including the recordViewBasic fallback and any feed-owned custom view. A capability list: a page may return a subset. Resolve each entry as <nsid>#<def> to fetch its lexicon."
+        }
+      }
+    },
+    "viewParam": {
+      "type": "object",
+      "required": ["name", "description"],
+      "description": "One parameter accepted by a view feed's params object.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Parameter name, excluding $type."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the parameter controls."
+        }
+      }
+    }
+  }
+}

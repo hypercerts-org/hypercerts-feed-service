@@ -5,33 +5,59 @@ import type { Logger } from 'pino'
 
 import { registerGetFeedSkeleton } from './api/get-feed-skeleton.js'
 import { registerGetFeed } from './api/get-feed.js'
+import { registerViewDescribeViews } from './api/view-describe-views.js'
+import { registerViewGetFeedSkeleton } from './api/view-get-feed-skeleton.js'
+import { registerViewGetFeed } from './api/view-get-feed.js'
 import type { OptionalServiceAuth } from './auth/service-auth.js'
 import type { DatabaseCompatibilityChecker } from './database.js'
 import { FeedErrorCode } from './feed/errors.js'
 import type { FeedSkeletonReader } from './feed/service.js'
 import type { HydratedFeedReader } from './hydration/service.js'
 import type { Metrics } from './metrics.js'
+import { acceptedViewParamFields, viewFeedLabel } from './views/params.js'
+import type { ViewFeedRegistry } from './views/registry.js'
+import type { ViewFeedReader, ViewFeedSkeletonReader } from './views/service.js'
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024
 
-const FEED_ROUTES = [
+const XRPC_ROUTES = [
   {
     path: '/xrpc/org.hypercerts.feed.getFeedSkeleton',
     nsid: 'org.hypercerts.feed.getFeedSkeleton',
     label: 'feed_skeleton',
+    method: 'POST',
   },
   {
     path: '/xrpc/org.hypercerts.feed.getFeed',
     nsid: 'org.hypercerts.feed.getFeed',
     label: 'feed_hydrated',
+    method: 'POST',
+  },
+  {
+    path: '/xrpc/org.hypercerts.view.getFeedSkeleton',
+    nsid: 'org.hypercerts.view.getFeedSkeleton',
+    label: 'view_feed_skeleton',
+    method: 'POST',
+  },
+  {
+    path: '/xrpc/org.hypercerts.view.getFeed',
+    nsid: 'org.hypercerts.view.getFeed',
+    label: 'view_feed_hydrated',
+    method: 'POST',
+  },
+  {
+    path: '/xrpc/org.hypercerts.view.describeViews',
+    nsid: 'org.hypercerts.view.describeViews',
+    label: 'view_describe_views',
+    method: 'GET',
   },
 ] as const
 
-type FeedRoute = (typeof FEED_ROUTES)[number]
+type XrpcRoute = (typeof XRPC_ROUTES)[number]
 type FetchHandler = (request: Request) => Promise<Response>
 
-const feedRoute = (pathname: string): FeedRoute | undefined =>
-  FEED_ROUTES.find((route) => route.path === pathname)
+const xrpcRoute = (pathname: string): XrpcRoute | undefined =>
+  XRPC_ROUTES.find((route) => route.path === pathname)
 
 const jsonResponse = (body: unknown, status = 200): Response =>
   Response.json(body, {
@@ -65,7 +91,7 @@ const routeLabel = (pathname: string): string => {
   if (pathname === '/health') return 'health'
   if (pathname === '/ready') return 'ready'
   if (pathname === '/.well-known/did.json') return 'did_document'
-  return feedRoute(pathname)?.label ?? 'other'
+  return xrpcRoute(pathname)?.label ?? 'other'
 }
 
 const withCorsHeaders = (response: Response): Response => {
@@ -78,14 +104,20 @@ const withCorsHeaders = (response: Response): Response => {
   })
 }
 
-const corsPreflightResponse = (request: Request): Response => {
+const corsPreflightResponse = (
+  request: Request,
+  matchedRoute: XrpcRoute,
+): Response => {
+  const expectedMethod = matchedRoute.method
   const requestedMethod = request.headers.get('access-control-request-method')
-  if (requestedMethod !== 'POST') {
+  if (requestedMethod !== expectedMethod) {
     return jsonResponse(
       {
         error: FeedErrorCode.InvalidRequest,
         message:
-          'This feed preflight must request POST; retry with the feed procedure method.',
+          expectedMethod === 'POST'
+            ? 'This feed preflight must request POST; retry with the feed procedure method.'
+            : 'This endpoint preflight must request GET; retry with the query method.',
       },
       400,
     )
@@ -112,7 +144,7 @@ const corsPreflightResponse = (request: Request): Response => {
   return new Response(null, {
     status: 204,
     headers: {
-      'access-control-allow-methods': 'POST',
+      'access-control-allow-methods': expectedMethod,
       'access-control-allow-headers': 'content-type, authorization',
       'access-control-max-age': '600',
     },
@@ -165,27 +197,62 @@ const readBoundedRequest = async (
   })
 }
 
-const rejectMalformedJson = async (
+const isJsonObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const VIEW_POST_NSIDS: ReadonlySet<string> = new Set([
+  'org.hypercerts.view.getFeed',
+  'org.hypercerts.view.getFeedSkeleton',
+])
+
+const parseRequestBodyJson = async (
   request: Request,
-): Promise<Response | undefined> => {
+): Promise<
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly response: Response }
+> => {
   try {
-    await request.clone().json()
-    return undefined
+    return { ok: true, value: await request.clone().json() }
   } catch {
-    return jsonResponse(
-      {
-        error: FeedErrorCode.InvalidRequest,
-        message:
-          'Request body is not valid JSON; correct the JSON syntax and retry.',
-      },
-      400,
-    )
+    return {
+      ok: false,
+      response: jsonResponse(
+        {
+          error: FeedErrorCode.InvalidRequest,
+          message:
+            'Request body is not valid JSON; correct the JSON syntax and retry.',
+        },
+        400,
+      ),
+    }
   }
+}
+
+const viewMissingParamsTypeMessage = (
+  nsid: string | undefined,
+  body: unknown,
+  registry: ViewFeedRegistry | undefined,
+): string | undefined => {
+  if (
+    nsid === undefined ||
+    registry === undefined ||
+    !VIEW_POST_NSIDS.has(nsid) ||
+    !isJsonObject(body)
+  ) {
+    return undefined
+  }
+  const { feedId, params } = body
+  if (typeof feedId !== 'string' || !registry.has(feedId)) return undefined
+  if (!isJsonObject(params) || typeof params.$type === 'string')
+    return undefined
+  const feed = registry.get(feedId)
+  return `params for ${viewFeedLabel(feed)} is missing $type; set params.$type to ${JSON.stringify(feed.paramsType)} with accepted fields (${acceptedViewParamFields(feed)}) and retry.`
 }
 
 const normalizeLexiconValidationError = async (
   response: Response,
   nsid: string | undefined,
+  enrichedMessage: string | undefined,
 ): Promise<Response> => {
   if (nsid === undefined) return response
   if (response.status !== 400) return response
@@ -213,7 +280,9 @@ const normalizeLexiconValidationError = async (
   return jsonResponse(
     {
       error: FeedErrorCode.InvalidRequest,
-      message: `Request body does not match ${nsid}; correct the missing or invalid field and retry.${detail}`,
+      message:
+        enrichedMessage ??
+        `Request body does not match ${nsid}; correct the missing or invalid field and retry.${detail}`,
     },
     400,
   )
@@ -255,7 +324,7 @@ const handleRootRequest = (request: Request): Response =>
     ? jsonResponse({
         name: 'Hypercerts Feed Service',
         description: 'Read-only Hypercerts feeds over XRPC.',
-        endpoints: FEED_ROUTES.map((route) => route.path),
+        endpoints: XRPC_ROUTES.map((route) => route.path),
       })
     : methodNotAllowed('GET')
 
@@ -305,29 +374,35 @@ const handleReadyRequest = async (
 
 const handleFeedRequest = async (
   originalRequest: Request,
-  matchedRoute: FeedRoute | undefined,
+  matchedRoute: XrpcRoute | undefined,
   router: LexRouter,
+  viewRegistry: ViewFeedRegistry | undefined,
 ): Promise<Response> => {
-  if (matchedRoute && originalRequest.method !== 'POST') {
-    return methodNotAllowed('POST')
+  if (matchedRoute && originalRequest.method !== matchedRoute.method) {
+    return methodNotAllowed(matchedRoute.method)
   }
 
   let request = originalRequest
-  if (matchedRoute) {
+  let parsedBody: unknown
+  if (matchedRoute?.method === 'POST') {
     const bounded = await readBoundedRequest(originalRequest)
     if (bounded instanceof Response) {
       return bounded
     }
     request = bounded
 
-    const malformedJson = await rejectMalformedJson(request)
-    if (malformedJson) {
-      return malformedJson
-    }
+    const parsed = await parseRequestBodyJson(request)
+    if (!parsed.ok) return parsed.response
+    parsedBody = parsed.value
   }
 
+  const nsid = matchedRoute?.method === 'POST' ? matchedRoute.nsid : undefined
   const response = await router.fetch(request)
-  return normalizeLexiconValidationError(response, matchedRoute?.nsid)
+  return normalizeLexiconValidationError(
+    response,
+    nsid,
+    viewMissingParamsTypeMessage(nsid, parsedBody, viewRegistry),
+  )
 }
 
 const handleRequest = async (
@@ -337,12 +412,13 @@ const handleRequest = async (
   router: LexRouter,
   metrics: Metrics,
   serviceDid: string | undefined,
+  viewRegistry: ViewFeedRegistry | undefined,
 ): Promise<Response> => {
-  const matchedFeedRoute = feedRoute(pathname)
+  const matchedFeedRoute = xrpcRoute(pathname)
 
   let response: Response
   if (matchedFeedRoute && request.method === 'OPTIONS') {
-    response = corsPreflightResponse(request)
+    response = corsPreflightResponse(request, matchedFeedRoute)
   } else if (pathname === '/') {
     response = handleRootRequest(request)
   } else if (pathname === '/health') {
@@ -352,16 +428,29 @@ const handleRequest = async (
   } else if (pathname === '/.well-known/did.json') {
     response = handleDidDocumentRequest(request, serviceDid)
   } else {
-    response = await handleFeedRequest(request, matchedFeedRoute, router)
+    response = await handleFeedRequest(
+      request,
+      matchedFeedRoute,
+      router,
+      viewRegistry,
+    )
   }
 
   return matchedFeedRoute ? withCorsHeaders(response) : response
+}
+
+/** Public view services registered at the HTTP composition boundary. */
+export interface AppViewServices {
+  readonly registry: ViewFeedRegistry
+  readonly skeleton: ViewFeedSkeletonReader
+  readonly hydrated: ViewFeedReader
 }
 
 /** Public feed services registered at the HTTP composition boundary. */
 export interface AppFeedServices {
   readonly skeleton: FeedSkeletonReader
   readonly hydrated: HydratedFeedReader
+  readonly views?: AppViewServices
 }
 
 /** Builds the fetch-style HTTP application containing XRPC and operational endpoints. */
@@ -384,11 +473,28 @@ export const createApp = (
   })
   registerGetFeedSkeleton(router, services.skeleton, logger, auth)
   registerGetFeed(router, services.hydrated, logger, auth)
+  if (services.views !== undefined) {
+    registerViewGetFeedSkeleton(
+      router,
+      services.views.registry,
+      services.views.skeleton,
+      logger,
+      auth,
+    )
+    registerViewGetFeed(
+      router,
+      services.views.registry,
+      services.views.hydrated,
+      logger,
+      auth,
+    )
+    registerViewDescribeViews(router, services.views.registry, logger)
+  }
 
   const fetch: FetchHandler = async (request) => {
     const startedAt = performance.now()
     const pathname = new URL(request.url).pathname
-    const matchedFeedRoute = feedRoute(pathname)
+    const matchedFeedRoute = xrpcRoute(pathname)
     const route = routeLabel(pathname)
     let status = 500
     try {
@@ -399,6 +505,7 @@ export const createApp = (
         router,
         metrics,
         serviceDid,
+        services.views?.registry,
       )
       status = response.status
       if (matchedFeedRoute !== undefined) {
