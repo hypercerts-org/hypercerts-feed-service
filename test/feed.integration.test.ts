@@ -1457,6 +1457,177 @@ describe('Hypercerts feed definition against Postgres', () => {
     expect(evaluatorOutput.feed).toEqual([])
   })
 
+  it('ignores awards whose definition strong reference lacks a valid CID', async () => {
+    const viewer = randomDid()
+    const evaluator = randomDid()
+    const subject = randomDid()
+    await Promise.all([
+      seedDidOnlyProfile(viewer),
+      seedDidOnlyProfile(evaluator),
+      seedDidOnlyProfile(subject),
+    ])
+
+    const definitionUri = await seedRecord(
+      evaluator,
+      'app.certified.badge.definition',
+      'invalid-definition-reference',
+      { badgeType: 'endorsement' },
+      '2026-07-21T09:00:00Z',
+    )
+    await seedRecord(
+      evaluator,
+      'app.certified.badge.award',
+      'missing-definition-cid',
+      {
+        badge: { uri: definitionUri },
+        subject: { $type: 'app.certified.defs#did', did: subject },
+      },
+      '2026-07-21T09:30:00Z',
+    )
+    await seedRecord(
+      evaluator,
+      'app.certified.badge.award',
+      'empty-definition-cid',
+      {
+        badge: { uri: definitionUri, cid: '' },
+        subject: { $type: 'app.certified.defs#did', did: subject },
+      },
+      '2026-07-21T09:40:00Z',
+    )
+    await seedRecord(
+      subject,
+      'org.hypercerts.claim.activity',
+      'must-not-enter-through-invalid-definition-reference',
+      { createdAt: '2026-07-21T11:00:00Z' },
+      '2026-07-21T11:00:00Z',
+    )
+
+    await expect(
+      service.getFeedSkeleton(
+        feedRequest(viewer, { trustedEvaluators: [evaluator], limit: 50 }),
+      ),
+    ).resolves.toEqual({ feed: [] })
+    await expect(
+      getFeedForFollows([evaluator], { limit: 50 }),
+    ).resolves.toEqual({ feed: [] })
+  })
+
+  it('ignores rejection responses whose badgeAward strong reference lacks a valid CID', async () => {
+    const viewer = randomDid()
+    const evaluator = randomDid()
+    const subject = randomDid()
+    await Promise.all([
+      seedDidOnlyProfile(viewer),
+      seedDidOnlyProfile(evaluator),
+      seedDidOnlyProfile(subject),
+    ])
+
+    const definitionUri = await seedRecord(
+      evaluator,
+      'app.certified.badge.definition',
+      'invalid-response-definition',
+      { badgeType: 'endorsement' },
+      '2026-07-22T03:00:00Z',
+    )
+    const awardUri = await seedRecord(
+      evaluator,
+      'app.certified.badge.award',
+      'invalid-response-award',
+      {
+        badge: { uri: definitionUri, cid },
+        subject: { $type: 'app.certified.defs#did', did: subject },
+      },
+      '2026-07-22T04:00:00Z',
+    )
+    const subjectActivity = await seedRecord(
+      subject,
+      'org.hypercerts.claim.activity',
+      'active-despite-invalid-response',
+      { createdAt: '2026-07-22T05:00:00Z' },
+      '2026-07-22T05:00:00Z',
+    )
+    await seedRecord(
+      subject,
+      'app.certified.badge.response',
+      'missing-badge-award-cid',
+      {
+        badgeAward: { uri: awardUri },
+        response: 'rejected',
+      },
+      '2026-07-22T06:00:00Z',
+    )
+    await seedRecord(
+      subject,
+      'app.certified.badge.response',
+      'empty-badge-award-cid',
+      {
+        badgeAward: { uri: awardUri, cid: '' },
+        response: 'rejected',
+      },
+      '2026-07-22T07:00:00Z',
+    )
+
+    const authorOutput = await getFeedForFollows([evaluator])
+    expect(authorOutput.feed.map((item) => item.subject)).toEqual([awardUri])
+
+    const evaluatorOutput = await service.getFeedSkeleton(
+      feedRequest(viewer, { trustedEvaluators: [evaluator] }),
+    )
+    expect(evaluatorOutput.feed.map((item) => item.subject)).toEqual([
+      subjectActivity,
+    ])
+  })
+
+  it('does not pair collection items whose strong references lack a valid CID', async () => {
+    const viewer = randomDid()
+    const author = randomDid()
+    await Promise.all([seedDidOnlyProfile(viewer), seedDidOnlyProfile(author)])
+
+    const missingCidActivity = await seedRecord(
+      author,
+      'org.hypercerts.claim.activity',
+      'missing-item-cid-activity',
+      { createdAt: '2026-07-21T10:00:00Z' },
+      '2026-07-21T10:00:00Z',
+    )
+    const emptyCidActivity = await seedRecord(
+      author,
+      'org.hypercerts.claim.activity',
+      'empty-item-cid-activity',
+      { createdAt: '2026-07-21T10:00:15Z' },
+      '2026-07-21T10:00:15Z',
+    )
+    const collectionUri = await seedRecord(
+      author,
+      'org.hypercerts.collection',
+      'invalid-item-cid-collection',
+      {
+        createdAt: '2026-07-21T10:00:20Z',
+        items: [
+          { itemIdentifier: { uri: missingCidActivity } },
+          { itemIdentifier: { uri: emptyCidActivity, cid: '' } },
+        ],
+      },
+      '2026-07-21T10:00:20Z',
+    )
+
+    await seedFollow(viewer, author)
+    const request = feedRequest(viewer, { limit: 50 })
+    const output = await service.getFeedSkeleton(request)
+    const metadata = await pages.loadPage(request, 'metadata')
+
+    expect(output.feed.map((item) => item.subject)).toEqual([
+      collectionUri,
+      emptyCidActivity,
+      missingCidActivity,
+    ])
+    expect(metadata.rows.map((item) => item.kind)).toEqual([
+      'collection.create',
+      'cert.create',
+      'cert.create',
+    ])
+  })
+
   it('always derives the base scope from the viewer current follows', async () => {
     const viewer = randomDid()
     const followedAuthor = randomDid()

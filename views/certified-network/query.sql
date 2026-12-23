@@ -65,10 +65,15 @@ valid_endorsement_awards AS NOT MATERIALIZED (
     END AS value
   ) AS award_json
   JOIN happyview_records AS definition
-    -- HappyView stores only the current definition at this URI. Match the
-    -- award's strong reference by URI so later definition edits do not drop
-    -- the endorsement; the current badgeType and allowedIssuers apply.
+    -- A valid strong reference carries a URI and a present, bounded non-empty
+    -- CID string. HappyView stores only the current definition at this URI,
+    -- so match by URI and never compare that CID with definition.cid; later
+    -- definition edits keep the endorsement and the current badgeType and
+    -- allowedIssuers apply.
     ON definition.uri = award_json.value->'badge'->>'uri'
+   AND jsonb_typeof(award_json.value->'badge'->'cid') = timestamp_pattern.string_type
+   AND char_length(award_json.value->'badge'->>'cid') <= 512
+   AND award_json.value->'badge'->>'cid' <> ''
    AND definition.collection = 'app.certified.badge.definition'
   CROSS JOIN LATERAL (
     SELECT CASE
@@ -152,10 +157,14 @@ valid_endorsement_awards AS NOT MATERIALIZED (
         ) AS response_time
         WHERE response.collection = 'app.certified.badge.response'
           AND response.did = award_json.value->timestamp_pattern.subject_key->>'did'
-          -- HappyView stores only the current award at this URI. Match the
-          -- response strong reference by URI so award edits do not orphan
-          -- responses whose stored badgeAward CID is stale.
+          -- A valid strong reference still requires a present, non-empty CID
+          -- string. HappyView stores only the current award at this URI, so
+          -- match the response by URI; award edits can leave its stored
+          -- badgeAward CID stale.
           AND response_json.value->'badgeAward'->>'uri' = award.uri
+          AND jsonb_typeof(response_json.value->'badgeAward'->'cid') = timestamp_pattern.string_type
+          AND char_length(response_json.value->'badgeAward'->>'cid') <= 512
+          AND response_json.value->'badgeAward'->>'cid' <> ''
           AND response_json.value->>timestamp_pattern.response_key IS NOT NULL
           AND response_json.value->>timestamp_pattern.response_key <> ''
           AND response_time.effective_at IS NOT NULL
@@ -309,10 +318,14 @@ project_pairs AS (
     END
   ) WITH ORDINALITY AS item(value, ordinality)
   JOIN happyview_records AS activity
-    -- HappyView stores only the current activity at this URI. Match the
-    -- collection's strong reference by URI so later activity edits keep the
-    -- pairing; activity.cid below remains the current CID for output.
+    -- A valid strong reference still requires a present, non-empty CID string.
+    -- HappyView stores only the current activity at this URI, so match by URI
+    -- and never compare that CID with activity.cid; later activity edits keep
+    -- the pairing, and activity.cid below remains the current CID for output.
     ON activity.uri = item.value->'itemIdentifier'->>'uri'
+   AND jsonb_typeof(item.value->'itemIdentifier'->'cid') = timestamp_pattern.string_type
+   AND char_length(item.value->'itemIdentifier'->>'cid') <= 512
+   AND item.value->'itemIdentifier'->>'cid' <> ''
    AND activity.collection = timestamp_pattern.activity_nsid
    AND activity.did = collection_record.did
   CROSS JOIN LATERAL (

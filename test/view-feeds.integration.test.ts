@@ -365,7 +365,7 @@ describe('certified-network view query against Postgres', () => {
       { badgeType: 'endorsement' },
       { createdAt: '2026-07-20T00:00:00Z' },
     )
-    const award = await seed(
+    await seed(
       evaluator,
       'app.certified.badge.award',
       {
@@ -384,13 +384,9 @@ describe('certified-network view query against Postgres', () => {
     const page = await loadPage(certifiedFeed, viewer, {
       trustedEvaluators: [evaluator],
     })
+    expect(page.rows).toHaveLength(1)
     const items = itemEntries(page.rows)
     expect(items.map((entry) => entry.row.uri)).toEqual([endorsedActivity])
-    expect(
-      page.rows.some(
-        (entry) => entry.type === 'item' && entry.row.uri === award,
-      ),
-    ).toBe(false)
   })
 
   it('pairs a collection with an activity referenced by a stale CID', async () => {
@@ -487,6 +483,182 @@ describe('certified-network view query against Postgres', () => {
       trustedEvaluators: [evaluator],
     })
     expect(expanded.rows).toEqual([])
+  })
+
+  it('ignores awards whose definition strong reference lacks a valid CID', async () => {
+    const viewer = did()
+    const evaluator = did()
+    const endorsed = did()
+    await seed(
+      viewer,
+      'app.certified.graph.follow',
+      { subject: evaluator },
+      { createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const definition = await seed(
+      evaluator,
+      'app.certified.badge.definition',
+      { badgeType: 'endorsement' },
+      { createdAt: '2026-07-20T01:00:00Z' },
+    )
+    await seed(
+      evaluator,
+      'app.certified.badge.award',
+      {
+        badge: { uri: definition },
+        subject: { $type: 'app.certified.defs#did', did: endorsed },
+      },
+      { createdAt: '2026-07-21T02:00:00Z' },
+    )
+    await seed(
+      evaluator,
+      'app.certified.badge.award',
+      {
+        badge: { uri: definition, cid: '' },
+        subject: { $type: 'app.certified.defs#did', did: endorsed },
+      },
+      { createdAt: '2026-07-21T02:30:00Z' },
+    )
+    await seed(
+      endorsed,
+      'org.hypercerts.claim.activity',
+      { title: 'Must not enter scope' },
+      { createdAt: '2026-07-21T03:00:00Z' },
+    )
+
+    const page = await loadPage(certifiedFeed, viewer, {
+      trustedEvaluators: [evaluator],
+    })
+    expect(page.rows).toEqual([])
+  })
+
+  it('ignores rejection responses whose badgeAward strong reference lacks a valid CID', async () => {
+    const viewer = did()
+    const evaluator = did()
+    const subject = did()
+    await seed(
+      viewer,
+      'app.certified.graph.follow',
+      { subject: evaluator },
+      { createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const definition = await seed(
+      evaluator,
+      'app.certified.badge.definition',
+      { badgeType: 'endorsement' },
+      { createdAt: '2026-07-21T01:00:00Z' },
+    )
+    const award = await seed(
+      evaluator,
+      'app.certified.badge.award',
+      {
+        badge: { uri: definition, cid },
+        subject: { $type: 'app.certified.defs#did', did: subject },
+      },
+      { createdAt: '2026-07-21T02:00:00Z' },
+    )
+    const activity = await seed(
+      subject,
+      'org.hypercerts.claim.activity',
+      { title: 'Still active' },
+      { createdAt: '2026-07-21T04:00:00Z' },
+    )
+    await seed(
+      subject,
+      'app.certified.badge.response',
+      {
+        badgeAward: { uri: award },
+        response: 'rejected',
+      },
+      { createdAt: '2026-07-21T05:00:00Z' },
+    )
+    await seed(
+      subject,
+      'app.certified.badge.response',
+      {
+        badgeAward: { uri: award, cid: '' },
+        response: 'rejected',
+      },
+      { createdAt: '2026-07-21T06:00:00Z' },
+    )
+
+    const followed = await loadPage(certifiedFeed, viewer)
+    expect(followed.rows).toEqual([
+      {
+        type: 'group',
+        kind: 'endorsement',
+        anchor: 'actor',
+        count: 1,
+        actors: [
+          { $type: 'org.hypercerts.view.defs#accountRef', did: evaluator },
+        ],
+        subjects: [
+          { $type: 'org.hypercerts.view.defs#accountRef', did: subject },
+        ],
+        sortAt: '2026-07-21T02:00:00.000000Z',
+        from: '2026-07-21T02:00:00.000000Z',
+      },
+    ])
+
+    const expanded = await loadPage(certifiedFeed, viewer, {
+      trustedEvaluators: [evaluator],
+    })
+    expect(
+      expanded.rows.map((entry) =>
+        entry.type === 'item' ? entry.row.kind : entry.kind,
+      ),
+    ).toEqual(['cert', 'endorsement'])
+    expect(itemEntries(expanded.rows).map((entry) => entry.row.uri)).toEqual([
+      activity,
+    ])
+  })
+
+  it('does not pair collection items whose strong references lack a valid CID', async () => {
+    const viewer = did()
+    const author = did()
+    await seed(
+      viewer,
+      'app.certified.graph.follow',
+      { subject: author },
+      { createdAt: '2026-07-20T00:00:00Z' },
+    )
+    const missingCidActivity = await seed(
+      author,
+      'org.hypercerts.claim.activity',
+      { title: 'Missing item CID activity' },
+      { createdAt: '2026-07-21T10:00:00Z' },
+    )
+    const emptyCidActivity = await seed(
+      author,
+      'org.hypercerts.claim.activity',
+      { title: 'Empty item CID activity' },
+      { createdAt: '2026-07-21T10:00:15Z' },
+    )
+    const collection = await seed(
+      author,
+      'org.hypercerts.collection',
+      {
+        title: 'Collection with invalid item CIDs',
+        items: [
+          { itemIdentifier: { uri: missingCidActivity } },
+          { itemIdentifier: { uri: emptyCidActivity, cid: '' } },
+        ],
+      },
+      { createdAt: '2026-07-21T10:00:20Z' },
+    )
+
+    const page = await loadPage(certifiedFeed, viewer)
+    expect(page.rows).toHaveLength(3)
+    expect(
+      page.rows.map((entry) =>
+        entry.type === 'item' ? entry.row.kind : entry.kind,
+      ),
+    ).toEqual(['collection', 'cert', 'cert'])
+    expect(itemEntries(page.rows).map((entry) => entry.row.uri)).toEqual([
+      collection,
+      emptyCidActivity,
+      missingCidActivity,
+    ])
   })
 
   it('falls back to indexed_at for sortAt and omits an invalid createdAt', async () => {
