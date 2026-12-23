@@ -8,10 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { jsonToLex } from '@atproto/lex'
 import { Pool } from 'pg'
 
-const databaseUrl = process.env.SMOKE_DATABASE_URL ?? process.env.DATABASE_URL
+const databaseUrl = process.env.SMOKE_DATABASE_URL
 if (databaseUrl === undefined || databaseUrl === '') {
   throw new Error(
-    'SMOKE_DATABASE_URL or DATABASE_URL is required; point it at an empty disposable PostgreSQL 16+ database.',
+    'SMOKE_DATABASE_URL is required and must point at an empty disposable PostgreSQL 16+ database. DATABASE_URL is intentionally not used: this smoke test creates tables and inserts synthetic rows, so it never writes to a live database implicitly.',
   )
 }
 
@@ -179,7 +179,7 @@ const seedRecordBatch = async (pool, seededUris, entries) => {
   }
 }
 
-const seedDatabase = async (pool) => {
+const seedDatabase = async (pool, seededUris) => {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS happyview_records (
       uri text PRIMARY KEY NOT NULL,
@@ -209,7 +209,6 @@ const seedDatabase = async (pool) => {
       ON happyview_record_refs (target_uri, collection);
   `)
 
-  const seededUris = []
   await seedRecord(
     pool,
     seededUris,
@@ -1708,10 +1707,9 @@ const main = async () => {
 
   const pool = new Pool({ connectionString: databaseUrl, max: 1 })
   let server
-  let seededUris = []
+  const seededUris = []
   try {
-    const seeded = await seedDatabase(pool)
-    seededUris = seeded.seededUris
+    const seeded = await seedDatabase(pool, seededUris)
     log('seeded disposable HappyView schema and synthetic records')
 
     const port = await reservePort()

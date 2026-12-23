@@ -176,7 +176,7 @@ npm run lint
 npm run check
 npm test
 npm run build
-SMOKE_DATABASE_URL='postgresql://...' npm run smoke:views   # after build; disposable DB
+SMOKE_DATABASE_URL='postgresql://...' npm run smoke:views   # after build; required disposable DB
 ```
 
 Integration tests need a disposable PostgreSQL database: `TEST_DATABASE_URL='postgresql://...' npm run test:integration`. See [docs/development.md](docs/development.md).
