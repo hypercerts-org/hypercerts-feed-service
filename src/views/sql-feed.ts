@@ -8,10 +8,12 @@ import {
   type FeedCursor,
 } from '../feed/cursor.js'
 import type {
+  NormalizedViewParams,
   ViewFeedConfig,
   ViewFeedMetadata,
   ViewFeedPage,
   ViewFeedPageRequest,
+  ViewFeedParamsParser,
   ViewFeedRow,
 } from './types.js'
 
@@ -35,10 +37,12 @@ export interface ViewSqlRuntime<Row extends QueryResultRow> {
 
 export interface ViewSqlFeedDefinition<
   Row extends QueryResultRow,
+  Params extends NormalizedViewParams = NormalizedViewParams,
 > extends ViewFeedMetadata {
+  readonly parseParams: ViewFeedParamsParser<Params>
   readonly sql: string
   readonly bind: (input: {
-    readonly request: ViewFeedPageRequest
+    readonly request: ViewFeedPageRequest<Params>
     readonly cursor: FeedCursor | undefined
     readonly fetchLimit: number
   }) => readonly unknown[]
@@ -55,10 +59,13 @@ const viewRowCursor: CursorCodec<FeedCursor, ViewFeedRow> = {
 }
 
 /** Builds one view feed over one query executor with limit + 1 pagination and a feed-scoped cursor. */
-export const defineSqlViewFeed = <Row extends QueryResultRow>(
+export const defineSqlViewFeed = <
+  Row extends QueryResultRow,
+  Params extends NormalizedViewParams = NormalizedViewParams,
+>(
   runtime: ViewSqlRuntime<Row>,
-  definition: ViewSqlFeedDefinition<Row>,
-): ViewFeedConfig => ({
+  definition: ViewSqlFeedDefinition<Row, Params>,
+): ViewFeedConfig<Params> => ({
   id: definition.id,
   description: definition.description,
   requiresViewer: definition.requiresViewer,
@@ -71,6 +78,7 @@ export const defineSqlViewFeed = <Row extends QueryResultRow>(
     ? {}
     : { grouping: definition.grouping }),
   recordViews: definition.recordViews,
+  parseParams: definition.parseParams,
   async loadPage(request): Promise<ViewFeedPage> {
     const cursor = decodeCursor(definition.id, request.cursor, viewRowCursor)
     const fetchLimit = request.limit + 1

@@ -2,6 +2,7 @@ import { FeedError, FeedErrorCode } from '../feed/errors.js'
 import type {
   ViewDescribeOutput,
   ViewFeedConfig,
+  ViewFeedRegistration,
   ViewInfo,
   ViewParamInfo,
   ViewRecordViewsConfig,
@@ -20,14 +21,20 @@ const recordTypesFor = (
 export class ViewFeedRegistry {
   readonly #feeds = new Map<string, ViewFeedConfig>()
 
-  constructor(feeds: readonly ViewFeedConfig[]) {
+  constructor(feeds: readonly ViewFeedRegistration[]) {
     for (const feed of feeds) {
       if (this.#feeds.has(feed.id)) {
         throw new Error(
           `View feed registry contains duplicate feedId ${JSON.stringify(feed.id)}; register each view feed identifier exactly once.`,
         )
       }
-      this.#feeds.set(feed.id, feed)
+      const parseParams = feed.parseParams
+      if (typeof parseParams !== 'function') {
+        throw new TypeError(
+          `View feed registry entry ${JSON.stringify(feed.id)} declares paramsType ${JSON.stringify(feed.paramsType)} without parseParams; configure that feed's params parser and normalizer before registering it.`,
+        )
+      }
+      this.#feeds.set(feed.id, { ...feed, parseParams })
     }
   }
 

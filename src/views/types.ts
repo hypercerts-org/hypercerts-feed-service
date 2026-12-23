@@ -1,5 +1,3 @@
-import type { OrganizationQualityPolicy } from '../feed/types.js'
-
 /** Public item kinds emitted by the org.hypercerts.view feed procedures. */
 export const VIEW_KINDS = [
   'cert',
@@ -67,20 +65,32 @@ export interface ViewParamInfo {
   readonly description: string
 }
 
-/** Feed parameters after request validation and normalization. */
+/** Shared feed parameters after request validation; each feed extends this with its own fields. */
 export interface NormalizedViewParams {
   readonly kinds: readonly ViewKind[]
-  readonly actorDid?: string
-  readonly trustedEvaluators: readonly string[]
-  readonly organizationQuality?: OrganizationQualityPolicy
 }
 
+/** Feed-owned parser and normalizer for one feed's accepted params object. */
+export type ViewFeedParamsParser<
+  Params extends NormalizedViewParams = NormalizedViewParams,
+> = (rawParams: Readonly<Record<string, unknown>>) => Params
+
 /** Validated request passed to a feed's page loader. */
-export interface ViewFeedPageRequest {
-  readonly viewerDid: string
-  readonly params: NormalizedViewParams
+export interface ViewFeedPageRequest<
+  Params extends NormalizedViewParams = NormalizedViewParams,
+> {
+  readonly viewerDid?: string
+  readonly params: Params
   readonly limit: number
   readonly cursor?: string
+}
+
+/** Validated request paired with the selected feed registration. */
+export interface ResolvedViewFeedRequest<
+  Params extends NormalizedViewParams = NormalizedViewParams,
+> {
+  readonly feed: ViewFeedConfig<Params>
+  readonly request: ViewFeedPageRequest<Params>
 }
 
 /** One selected record projected into the fields needed for itemView. */
@@ -115,9 +125,19 @@ export interface ViewFeedMetadata {
   readonly recordViews: ViewRecordViewsConfig
 }
 
-/** One registered view feed consumed by registries, validation, and procedures. */
-export interface ViewFeedConfig extends ViewFeedMetadata {
-  loadPage(request: ViewFeedPageRequest): Promise<ViewFeedPage>
+/** View feed metadata and loader accepted by registry construction before parser validation. */
+export interface ViewFeedRegistration<
+  Params extends NormalizedViewParams = NormalizedViewParams,
+> extends ViewFeedMetadata {
+  readonly parseParams?: ViewFeedParamsParser<Params>
+  loadPage(request: ViewFeedPageRequest<Params>): Promise<ViewFeedPage>
+}
+
+/** One validated registered view feed consumed by registries, validation, and procedures. */
+export interface ViewFeedConfig<
+  Params extends NormalizedViewParams = NormalizedViewParams,
+> extends ViewFeedRegistration<Params> {
+  readonly parseParams: ViewFeedParamsParser<Params>
 }
 
 /** Public description of one registered feed. */

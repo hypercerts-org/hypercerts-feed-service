@@ -2,7 +2,18 @@ import { readFileSync } from 'node:fs'
 
 import type { QueryResultRow } from 'pg'
 
-import { FEED_COLLECTIONS } from '../../src/feed/types.js'
+import {
+  FEED_COLLECTIONS,
+  type OrganizationQualityPolicy,
+} from '../../src/feed/types.js'
+import { networkParams } from '../../src/lexicons/org/hypercerts/view/certifiedNetwork.defs.js'
+import {
+  assertViewParamsMatchLexicon,
+  parseViewKinds,
+  parseViewOrganizationQuality,
+  parseViewTrustedEvaluators,
+  type ViewParamsContext,
+} from '../../src/views/params.js'
 import {
   accountRef,
   recordRef,
@@ -15,6 +26,7 @@ import {
   type ViewSqlRuntime,
 } from '../../src/views/sql-feed.js'
 import type {
+  NormalizedViewParams,
   ViewFeedConfig,
   ViewFeedRow,
   ViewGroupingConfig,
@@ -39,6 +51,12 @@ export const CERTIFIED_NETWORK_KINDS = [
 ] as const satisfies readonly ViewKind[]
 
 export type CertifiedNetworkKind = (typeof CERTIFIED_NETWORK_KINDS)[number]
+
+/** Feed-owned normalized params for certified-network. */
+export interface CertifiedNetworkViewParams extends NormalizedViewParams {
+  readonly trustedEvaluators: readonly string[]
+  readonly organizationQuality?: OrganizationQualityPolicy
+}
 
 const CERTIFIED_NETWORK_KIND_SET = new Set<string>(CERTIFIED_NETWORK_KINDS)
 
@@ -127,6 +145,34 @@ const ACCEPTED_PARAMS: readonly ViewParamInfo[] = [
   },
 ]
 
+const CERTIFIED_NETWORK_PARAMS_CONTEXT: ViewParamsContext = {
+  id: CERTIFIED_NETWORK_FEED_ID,
+  paramsType: CERTIFIED_NETWORK_PARAMS_TYPE,
+  acceptedParams: ACCEPTED_PARAMS,
+  supportedKinds: CERTIFIED_NETWORK_KINDS,
+}
+
+const parseCertifiedNetworkParams = (
+  rawParams: Readonly<Record<string, unknown>>,
+): CertifiedNetworkViewParams => {
+  const context = CERTIFIED_NETWORK_PARAMS_CONTEXT
+  const kinds = parseViewKinds(context, rawParams.kinds)
+  const trustedEvaluators = parseViewTrustedEvaluators(
+    context,
+    rawParams.trustedEvaluators,
+  )
+  const organizationQuality = parseViewOrganizationQuality(
+    context,
+    rawParams.organizationQuality,
+  )
+  assertViewParamsMatchLexicon(context, networkParams, rawParams)
+  return {
+    kinds,
+    trustedEvaluators,
+    ...(organizationQuality === undefined ? {} : { organizationQuality }),
+  }
+}
+
 const GROUPING: ViewGroupingConfig = {
   window: 'hour',
   rules: [{ kind: 'endorsement', anchor: 'actor' }],
@@ -154,42 +200,46 @@ const RECORD_VIEWS: ViewRecordViewsConfig = {
 export const createCertifiedNetworkFeed = (
   runtime: ViewSqlRuntime<CertifiedNetworkViewQueryRow>,
   trustedQualityLabelerDids: readonly string[],
-): ViewFeedConfig =>
-  defineSqlViewFeed(runtime, {
-    id: CERTIFIED_NETWORK_FEED_ID,
-    description:
-      'Viewer-scoped Hypercerts network activity feed built from current Certified follows, selected projects, and trusted evaluation scope.',
-    requiresViewer: true,
-    paramsType: CERTIFIED_NETWORK_PARAMS_TYPE,
-    acceptedParams: ACCEPTED_PARAMS,
-    supportedKinds: CERTIFIED_NETWORK_KINDS,
-    defaultLimit: 20,
-    maxLimit: 50,
-    grouping: GROUPING,
-    recordViews: RECORD_VIEWS,
-    sql: CERTIFIED_NETWORK_QUERY,
-    bind: ({ request, cursor, fetchLimit }) => {
-      const policy = request.params.organizationQuality
-      return [
-        request.viewerDid,
-        request.params.trustedEvaluators,
-        policy !== undefined,
-        policy?.allowed ?? [],
-        policy?.includeUnrated ?? false,
-        trustedQualityLabelerDids,
-        request.params.kinds,
-        cursor?.value ?? null,
-        cursor?.uri ?? null,
-        fetchLimit,
-        FEED_COLLECTIONS,
-      ]
+): ViewFeedConfig<CertifiedNetworkViewParams> =>
+  defineSqlViewFeed<CertifiedNetworkViewQueryRow, CertifiedNetworkViewParams>(
+    runtime,
+    {
+      id: CERTIFIED_NETWORK_FEED_ID,
+      description:
+        'Viewer-scoped Hypercerts network activity feed built from current Certified follows, selected projects, and trusted evaluation scope.',
+      requiresViewer: true,
+      paramsType: CERTIFIED_NETWORK_PARAMS_TYPE,
+      acceptedParams: ACCEPTED_PARAMS,
+      supportedKinds: CERTIFIED_NETWORK_KINDS,
+      defaultLimit: 20,
+      maxLimit: 50,
+      grouping: GROUPING,
+      recordViews: RECORD_VIEWS,
+      parseParams: parseCertifiedNetworkParams,
+      sql: CERTIFIED_NETWORK_QUERY,
+      bind: ({ request, cursor, fetchLimit }) => {
+        const policy = request.params.organizationQuality
+        return [
+          request.viewerDid ?? null,
+          request.params.trustedEvaluators,
+          policy !== undefined,
+          policy?.allowed ?? [],
+          policy?.includeUnrated ?? false,
+          trustedQualityLabelerDids,
+          request.params.kinds,
+          cursor?.value ?? null,
+          cursor?.uri ?? null,
+          fetchLimit,
+          FEED_COLLECTIONS,
+        ]
+      },
+      mapRow: mapCertifiedNetworkViewRow,
     },
-    mapRow: mapCertifiedNetworkViewRow,
-  })
+  )
 
 /** Uniform factory entry point used by the generated production view feed registry. */
 export const createViewFeed = (
   runtime: ViewSqlRuntime<CertifiedNetworkViewQueryRow>,
   options: ViewFeedFactoryOptions,
-): ViewFeedConfig =>
+): ViewFeedConfig<CertifiedNetworkViewParams> =>
   createCertifiedNetworkFeed(runtime, options.trustedQualityLabelerDids)

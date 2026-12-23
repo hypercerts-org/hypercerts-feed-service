@@ -90,17 +90,18 @@ const loadPage = (
   feed: Pick<ViewFeedConfig, 'loadPage'>,
   viewerDid: string,
   options: PageOptions = {},
-) =>
-  feed.loadPage({
+) => {
+  const params = {
+    kinds: options.kinds ?? [],
+    ...(options.actorDid === undefined ? {} : { actorDid: options.actorDid }),
+  }
+  return feed.loadPage({
     viewerDid,
-    params: {
-      kinds: options.kinds ?? [],
-      trustedEvaluators: [],
-      ...(options.actorDid === undefined ? {} : { actorDid: options.actorDid }),
-    },
+    params,
     limit: options.limit ?? 50,
     ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
   })
+}
 
 const collectUris = async (
   feed: Pick<ViewFeedConfig, 'loadPage'>,

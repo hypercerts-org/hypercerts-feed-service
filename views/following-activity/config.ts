@@ -2,6 +2,13 @@ import { readFileSync } from 'node:fs'
 
 import type { QueryResultRow } from 'pg'
 
+import { followingParams } from '../../src/lexicons/org/hypercerts/view/followingActivity.defs.js'
+import {
+  assertViewParamsMatchLexicon,
+  parseViewActorDid,
+  parseViewKinds,
+  type ViewParamsContext,
+} from '../../src/views/params.js'
 import {
   accountRef,
   recordRef,
@@ -14,6 +21,7 @@ import {
   type ViewSqlRuntime,
 } from '../../src/views/sql-feed.js'
 import type {
+  NormalizedViewParams,
   ViewFeedConfig,
   ViewFeedRow,
   ViewGroupingConfig,
@@ -35,6 +43,11 @@ export const FOLLOWING_ACTIVITY_KINDS = [
 ] as const satisfies readonly ViewKind[]
 
 export type FollowingActivityKind = (typeof FOLLOWING_ACTIVITY_KINDS)[number]
+
+/** Feed-owned normalized params for following-activity. */
+export interface FollowingActivityViewParams extends NormalizedViewParams {
+  readonly actorDid?: string
+}
 
 const FOLLOWING_ACTIVITY_KIND_SET = new Set<string>(FOLLOWING_ACTIVITY_KINDS)
 
@@ -121,6 +134,29 @@ const ACCEPTED_PARAMS: readonly ViewParamInfo[] = [
   },
 ]
 
+const FOLLOWING_ACTIVITY_PARAMS_CONTEXT: ViewParamsContext = {
+  id: FOLLOWING_ACTIVITY_FEED_ID,
+  paramsType: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+  acceptedParams: ACCEPTED_PARAMS,
+  supportedKinds: FOLLOWING_ACTIVITY_KINDS,
+}
+
+const parseFollowingActivityParams = (
+  rawParams: Readonly<Record<string, unknown>>,
+): FollowingActivityViewParams => {
+  const context = FOLLOWING_ACTIVITY_PARAMS_CONTEXT
+  const kinds = parseViewKinds(context, rawParams.kinds)
+  const actorDid =
+    rawParams.actorDid === undefined
+      ? undefined
+      : parseViewActorDid(context, rawParams.actorDid)
+  assertViewParamsMatchLexicon(context, followingParams, rawParams)
+  return {
+    kinds,
+    ...(actorDid === undefined ? {} : { actorDid }),
+  }
+}
+
 const GROUPING: ViewGroupingConfig = {
   window: 'hour',
   rules: [
@@ -142,33 +178,38 @@ const RECORD_VIEWS: ViewRecordViewsConfig = {
  */
 export const createFollowingActivityFeed = (
   runtime: ViewSqlRuntime<FollowingActivityViewQueryRow>,
-): ViewFeedConfig =>
-  defineSqlViewFeed(runtime, {
-    id: FOLLOWING_ACTIVITY_FEED_ID,
-    description:
-      'Viewer-scoped Following activity feed over current Certified follows, project follows, and reposts.',
-    requiresViewer: true,
-    paramsType: FOLLOWING_ACTIVITY_PARAMS_TYPE,
-    acceptedParams: ACCEPTED_PARAMS,
-    supportedKinds: FOLLOWING_ACTIVITY_KINDS,
-    defaultLimit: 20,
-    maxLimit: 50,
-    grouping: GROUPING,
-    recordViews: RECORD_VIEWS,
-    sql: FOLLOWING_ACTIVITY_QUERY,
-    bind: ({ request, cursor, fetchLimit }) => [
-      request.viewerDid,
-      request.params.actorDid ?? null,
-      request.params.kinds,
-      cursor?.value ?? null,
-      cursor?.uri ?? null,
-      fetchLimit,
-    ],
-    mapRow: mapFollowingActivityViewRow,
-  })
+): ViewFeedConfig<FollowingActivityViewParams> =>
+  defineSqlViewFeed<FollowingActivityViewQueryRow, FollowingActivityViewParams>(
+    runtime,
+    {
+      id: FOLLOWING_ACTIVITY_FEED_ID,
+      description:
+        'Viewer-scoped Following activity feed over current Certified follows, project follows, and reposts.',
+      requiresViewer: true,
+      paramsType: FOLLOWING_ACTIVITY_PARAMS_TYPE,
+      acceptedParams: ACCEPTED_PARAMS,
+      supportedKinds: FOLLOWING_ACTIVITY_KINDS,
+      defaultLimit: 20,
+      maxLimit: 50,
+      grouping: GROUPING,
+      recordViews: RECORD_VIEWS,
+      parseParams: parseFollowingActivityParams,
+      sql: FOLLOWING_ACTIVITY_QUERY,
+      bind: ({ request, cursor, fetchLimit }) => [
+        request.viewerDid ?? null,
+        request.params.actorDid ?? null,
+        request.params.kinds,
+        cursor?.value ?? null,
+        cursor?.uri ?? null,
+        fetchLimit,
+      ],
+      mapRow: mapFollowingActivityViewRow,
+    },
+  )
 
 /** Uniform factory entry point used by the generated production view feed registry. */
 export const createViewFeed = (
   runtime: ViewSqlRuntime<FollowingActivityViewQueryRow>,
   _options: ViewFeedFactoryOptions,
-): ViewFeedConfig => createFollowingActivityFeed(runtime)
+): ViewFeedConfig<FollowingActivityViewParams> =>
+  createFollowingActivityFeed(runtime)
