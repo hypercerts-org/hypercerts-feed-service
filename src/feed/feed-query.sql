@@ -4,7 +4,14 @@ timestamp_patterns AS NOT MATERIALIZED (
     '^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$'::text AS rfc3339_timestamp_pattern,
     '-00:00$'::text AS rfc3339_unknown_offset_suffix_pattern,
     '^[0-9]{4}-[0-9]{2}-[0-9]{2} ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?[+-]([01][0-9]|2[0-3])(:[0-5][0-9](:[0-5][0-9])?)?$'::text AS postgres_timestamp_pattern,
-    '-00(:00(:00)?)?$'::text AS postgres_unknown_offset_suffix_pattern
+    '-00(:00(:00)?)?$'::text AS postgres_unknown_offset_suffix_pattern,
+    -- JSON keys and JSON type names read by this statement, named once for
+    -- the whole statement.
+    'string'::text AS string_type,
+    'badge'::text AS badge_key,
+    'badgeAward'::text AS badge_award_key,
+    'itemIdentifier'::text AS item_identifier_key,
+    'cid'::text AS cid_key
 ),
 -- =============================================================================
 -- Scope resolution
@@ -14,6 +21,7 @@ timestamp_patterns AS NOT MATERIALIZED (
 base_authors AS (
   SELECT follow_json.value->>'subject' AS did
   FROM happyview_records AS follow
+  CROSS JOIN timestamp_patterns AS timestamp_pattern
   CROSS JOIN LATERAL (
     SELECT CASE
       WHEN pg_input_is_valid(follow.record, 'jsonb')
@@ -23,7 +31,7 @@ base_authors AS (
   ) AS follow_json
   WHERE follow.collection = 'app.certified.graph.follow'
     AND follow.did = $1
-    AND jsonb_typeof(follow_json.value->'subject') = 'string'
+    AND jsonb_typeof(follow_json.value->'subject') = timestamp_pattern.string_type
     -- Bound untrusted values and require the conservative DID shape accepted by
     -- this service before allowing them to expand the feed scope.
     AND char_length(follow_json.value->>'subject') <= 2048
@@ -37,6 +45,7 @@ valid_endorsement_awards AS NOT MATERIALIZED (
     award_json.value AS record_json,
     award_json.value->'subject'->>'did' AS endorsement_subject_did
   FROM happyview_records AS award
+  CROSS JOIN timestamp_patterns AS timestamp_pattern
   CROSS JOIN LATERAL (
     SELECT CASE
       WHEN pg_input_is_valid(award.record, 'jsonb')
@@ -50,10 +59,10 @@ valid_endorsement_awards AS NOT MATERIALIZED (
     -- so match by URI and never compare that CID with definition.cid; later
     -- definition edits keep the endorsement and the current badgeType and
     -- allowedIssuers apply.
-    ON definition.uri = award_json.value->'badge'->>'uri'
-   AND jsonb_typeof(award_json.value->'badge'->'cid') = 'string'
-   AND char_length(award_json.value->'badge'->>'cid') <= 512
-   AND award_json.value->'badge'->>'cid' <> ''
+    ON definition.uri = award_json.value->timestamp_pattern.badge_key->>'uri'
+   AND jsonb_typeof(award_json.value->timestamp_pattern.badge_key->timestamp_pattern.cid_key) = timestamp_pattern.string_type
+   AND char_length(award_json.value->timestamp_pattern.badge_key->>timestamp_pattern.cid_key) <= 512
+   AND award_json.value->timestamp_pattern.badge_key->>timestamp_pattern.cid_key <> ''
    AND definition.collection = 'app.certified.badge.definition'
   CROSS JOIN LATERAL (
     SELECT CASE
@@ -86,7 +95,7 @@ valid_endorsement_awards AS NOT MATERIALIZED (
     -- Only account-target endorsements affect scope or appear as feed events.
     AND jsonb_typeof(award_json.value->'subject') = 'object'
     AND award_json.value->'subject'->>'$type' = 'app.certified.defs#did'
-    AND jsonb_typeof(award_json.value->'subject'->'did') = 'string'
+    AND jsonb_typeof(award_json.value->'subject'->'did') = timestamp_pattern.string_type
     AND char_length(award_json.value->'subject'->>'did') <= 2048
     AND award_json.value->'subject'->>'did' ~ '^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$'
     -- Self-endorsements neither expand scope nor produce feed events.
@@ -122,7 +131,7 @@ valid_endorsement_awards AS NOT MATERIALIZED (
         CROSS JOIN LATERAL (
           SELECT COALESCE(
             CASE
-              WHEN jsonb_typeof(response_json.value->'createdAt') = 'string'
+              WHEN jsonb_typeof(response_json.value->'createdAt') = timestamp_pattern.string_type
                 AND response_json.value->>'createdAt' ~ timestamp_pattern.rfc3339_timestamp_pattern
                 AND response_json.value->>'createdAt' !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
                 AND pg_input_is_valid(
@@ -141,10 +150,10 @@ valid_endorsement_awards AS NOT MATERIALIZED (
           -- string. HappyView stores only the current award at this URI, so
           -- match the response by URI; award edits can leave its stored
           -- badgeAward CID stale.
-          AND response_json.value->'badgeAward'->>'uri' = award.uri
-          AND jsonb_typeof(response_json.value->'badgeAward'->'cid') = 'string'
-          AND char_length(response_json.value->'badgeAward'->>'cid') <= 512
-          AND response_json.value->'badgeAward'->>'cid' <> ''
+          AND response_json.value->timestamp_pattern.badge_award_key->>'uri' = award.uri
+          AND jsonb_typeof(response_json.value->timestamp_pattern.badge_award_key->timestamp_pattern.cid_key) = timestamp_pattern.string_type
+          AND char_length(response_json.value->timestamp_pattern.badge_award_key->>timestamp_pattern.cid_key) <= 512
+          AND response_json.value->timestamp_pattern.badge_award_key->>timestamp_pattern.cid_key <> ''
           AND response_json.value->>'response' IS NOT NULL
           AND response_json.value->>'response' <> ''
           AND response_time.effective_at IS NOT NULL
@@ -273,7 +282,7 @@ project_pairs AS (
   CROSS JOIN LATERAL (
     SELECT COALESCE(
       CASE
-        WHEN jsonb_typeof(collection_json.value->'createdAt') = 'string'
+        WHEN jsonb_typeof(collection_json.value->'createdAt') = timestamp_pattern.string_type
           AND collection_json.value->>'createdAt' ~ timestamp_pattern.rfc3339_timestamp_pattern
           AND collection_json.value->>'createdAt' !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
           AND pg_input_is_valid(
@@ -298,10 +307,10 @@ project_pairs AS (
     -- HappyView stores only the current activity at this URI, so match by URI
     -- and never compare that CID with activity.cid; later activity edits keep
     -- the pairing. Legacy output exposes no paired-activity CID.
-    ON activity.uri = item->'itemIdentifier'->>'uri'
-   AND jsonb_typeof(item->'itemIdentifier'->'cid') = 'string'
-   AND char_length(item->'itemIdentifier'->>'cid') <= 512
-   AND item->'itemIdentifier'->>'cid' <> ''
+    ON activity.uri = item->timestamp_pattern.item_identifier_key->>'uri'
+   AND jsonb_typeof(item->timestamp_pattern.item_identifier_key->timestamp_pattern.cid_key) = timestamp_pattern.string_type
+   AND char_length(item->timestamp_pattern.item_identifier_key->>timestamp_pattern.cid_key) <= 512
+   AND item->timestamp_pattern.item_identifier_key->>timestamp_pattern.cid_key <> ''
    AND activity.collection = 'org.hypercerts.claim.activity'
    AND activity.did = collection_record.did
   CROSS JOIN LATERAL (
@@ -330,7 +339,7 @@ project_pairs AS (
   CROSS JOIN LATERAL (
     SELECT COALESCE(
       CASE
-        WHEN jsonb_typeof(activity_json.value->'createdAt') = 'string'
+        WHEN jsonb_typeof(activity_json.value->'createdAt') = timestamp_pattern.string_type
           AND activity_json.value->>'createdAt' ~ timestamp_pattern.rfc3339_timestamp_pattern
           AND activity_json.value->>'createdAt' !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
           AND pg_input_is_valid(
@@ -400,7 +409,7 @@ eligible_records AS (
   CROSS JOIN LATERAL (
     SELECT COALESCE(
       CASE
-        WHEN jsonb_typeof(source_json.value->'createdAt') = 'string'
+        WHEN jsonb_typeof(source_json.value->'createdAt') = timestamp_pattern.string_type
           AND source_json.value->>'createdAt' ~ timestamp_pattern.rfc3339_timestamp_pattern
           AND source_json.value->>'createdAt' !~ timestamp_pattern.rfc3339_unknown_offset_suffix_pattern
           AND pg_input_is_valid(
