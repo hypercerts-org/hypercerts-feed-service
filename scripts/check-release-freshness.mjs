@@ -6,11 +6,20 @@ import { pathToFileURL } from 'node:url'
 const STABLE_VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)$/
 const STABLE_TAG_PATTERN = /^v\d+\.\d+\.\d+$/
 const REQUEST_TIMEOUT_MS = 30_000
+const GIT_EXECUTABLE = '/usr/bin/git'
 
 const parseStableVersion = (value) => {
   const match = STABLE_VERSION_PATTERN.exec(value.trim())
   if (match === null) return null
   return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+const trimTrailingSlashes = (value) => {
+  let end = value.length
+  while (end > 0 && value.charAt(end - 1) === '/') {
+    end -= 1
+  }
+  return value.slice(0, end)
 }
 
 const compareVersions = (left, right) => {
@@ -79,7 +88,7 @@ export const readMainPackageVersion = async ({
       'GITHUB_REPOSITORY is required to verify release freshness; set it for this step.',
     )
   }
-  const url = `${apiUrl.replace(/\/+$/, '')}/repos/${repository}/contents/package.json?ref=${encodeURIComponent(branch)}`
+  const url = `${trimTrailingSlashes(apiUrl)}/repos/${repository}/contents/package.json?ref=${encodeURIComponent(branch)}`
   let response
   try {
     response = await fetchImpl(url, {
@@ -164,7 +173,7 @@ export const runFreshnessCheck = async ({
       `package.json in ${repositoryRoot} has no string version; cannot verify Lexicon publication freshness.`,
     )
   }
-  const tags = execFileSync('git', ['tag', '--list', 'v*'], {
+  const tags = execFileSync(GIT_EXECUTABLE, ['tag', '--list', 'v*'], {
     cwd: repositoryRoot,
     encoding: 'utf8',
   })
