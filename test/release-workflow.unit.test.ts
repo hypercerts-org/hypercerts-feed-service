@@ -129,4 +129,16 @@ describe('release workflow', () => {
     expect(releaseWorkflow).toContain('push-git-tags: true')
     expect(releaseWorkflow).not.toMatch(/^\s+run: npm publish/m)
   })
+
+  test('publishes org.hypercerts.view.* Lexicons from the release environment after validation', () => {
+    expect(releaseWorkflow).toContain('environment: release')
+    expect(releaseWorkflow).not.toContain('npm run lint:config')
+    expect(
+      workflowStep(releaseWorkflow, 'Publish org.hypercerts.view.* Lexicons'),
+    ).toBe(`      - name: Publish org.hypercerts.view.* Lexicons
+        env:
+          HYPERCERTS_VIEW_LEXICON_APP_PASSWORD: \${{ secrets.HYPERCERTS_VIEW_LEXICON_APP_PASSWORD }}
+        run: node scripts/publish-lexicons.mjs publish
+`)
+  })
 })

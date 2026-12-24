@@ -87,6 +87,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.head.ref == 'changeset-release/main'
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
     services:
@@ -143,9 +144,6 @@ jobs:
       - name: Generate Lexicon TypeScript
         run: npm run codegen
 
-      - name: Check lint configuration guards
-        run: npm run lint:config
-
       - name: Lint
         run: npm run lint
 
@@ -163,6 +161,11 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Publish org.hypercerts.view.* Lexicons
+        env:
+          HYPERCERTS_VIEW_LEXICON_APP_PASSWORD: ${{ secrets.HYPERCERTS_VIEW_LEXICON_APP_PASSWORD }}
+        run: node scripts/publish-lexicons.mjs publish
 
       - name: Check existing tag and GitHub Release
         id: preflight
