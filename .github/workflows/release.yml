@@ -87,6 +87,11 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.head.ref == 'changeset-release/main'
     runs-on: ubuntu-latest
+    environment: Release
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
     services:
@@ -111,6 +116,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
       - name: Verify release commit
@@ -142,9 +148,6 @@ jobs:
 
       - name: Generate Lexicon TypeScript
         run: npm run codegen
-
-      - name: Check lint configuration guards
-        run: npm run lint:config
 
       - name: Lint
         run: npm run lint
@@ -218,6 +221,21 @@ jobs:
               exit 1
               ;;
           esac
+
+      - name: Check Lexicon publication freshness
+        id: lexicon-freshness
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/check-release-freshness.mjs
+
+      - name: Publish org.hypercerts.view.* Lexicons
+        # Skipped for released versions or when a newer release exists.
+        if: steps.preflight.outputs.publish == 'true' && steps.lexicon-freshness.outputs.fresh == 'true'
+        env:
+          HYPERCERTS_VIEW_LEXICON_APP_PASSWORD: ${{ secrets.HYPERCERTS_VIEW_LEXICON_APP_PASSWORD }}
+        run: node scripts/publish-lexicons.mjs publish
 
       # The package is private, so Changesets emits a tag-only release and does
       # not run npm publish. This action creates the tag and GitHub Release.

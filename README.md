@@ -37,7 +37,7 @@ Legacy callers can be anonymous (they must then send `params.viewerDid`) or use 
 
 ### View feeds (`org.hypercerts.view.*`)
 
-The shared `org.hypercerts.view.*` Lexicons are published when the views service goes live, with no beta namespace. The legacy `org.hypercerts.feed.*` feeds below are unchanged and use different ids and wrappers.
+The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow, with no beta namespace; see [docs/RELEASING.md](docs/RELEASING.md#publishing-orghypercertsview-lexicons). The legacy `org.hypercerts.feed.*` feeds below are unchanged and use different ids and wrappers.
 
 Registered feed ids: `certified-network` and `following-activity`. Retired and unknown ids return `UnsupportedFeed`.
 
