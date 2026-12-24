@@ -353,7 +353,7 @@ describe('view Lexicon publisher', () => {
         runPublisher({
           repositoryRoot: root,
           mode: 'publish',
-          env: { [PUBLISH_TARGET.passwordEnv]: 'app-password' },
+          env: { [PUBLISH_TARGET.envName]: 'app-password' },
           fetchImpl: fake.fetchImpl,
           lookupTxt: () => Promise.resolve([]),
           log: () => undefined,
@@ -398,7 +398,7 @@ describe('view Lexicon publisher', () => {
       const plan = await runPublisher({
         repositoryRoot: root,
         mode: 'publish',
-        env: { [PUBLISH_TARGET.passwordEnv]: 'app-password' },
+        env: { [PUBLISH_TARGET.envName]: 'app-password' },
         fetchImpl: fake.fetchImpl,
         lookupTxt: validTxt,
         log: (line) => logLines.push(line),
@@ -471,7 +471,7 @@ describe('view Lexicon publisher', () => {
       await runPublisher({
         repositoryRoot: root,
         mode: 'publish',
-        env: { [PUBLISH_TARGET.passwordEnv]: 'app-password' },
+        env: { [PUBLISH_TARGET.envName]: 'app-password' },
         fetchImpl: fake.fetchImpl,
         lookupTxt: validTxt,
         log: () => undefined,
@@ -505,7 +505,7 @@ describe('view Lexicon publisher', () => {
         runPublisher({
           repositoryRoot: root,
           mode: 'publish',
-          env: { [PUBLISH_TARGET.passwordEnv]: 'app-password' },
+          env: { [PUBLISH_TARGET.envName]: 'app-password' },
           fetchImpl: fake.fetchImpl,
           lookupTxt: validTxt,
           log: () => undefined,

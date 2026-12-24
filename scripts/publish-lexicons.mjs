@@ -11,7 +11,7 @@ export const PUBLISH_TARGET = Object.freeze({
   collection: 'com.atproto.lexicon.schema',
   dnsName: '_lexicon.view.hypercerts.org',
   dnsZone: 'hypercerts.org',
-  passwordEnv: 'HYPERCERTS_VIEW_LEXICON_APP_PASSWORD',
+  envName: 'HYPERCERTS_VIEW_LEXICON_APP_PASSWORD',
 })
 
 const REQUEST_TIMEOUT_MS = 30_000
@@ -305,7 +305,7 @@ const createSession = async ({ target, fetchImpl, password }) => {
   )
   if (typeof body.accessJwt !== 'string' || body.accessJwt.length === 0) {
     throw new Error(
-      `Creating an AT Protocol session for ${target.did} returned no access token; check the ${target.passwordEnv} secret.`,
+      `Creating an AT Protocol session for ${target.did} returned no access token; check the ${target.envName} secret.`,
     )
   }
   return body.accessJwt
@@ -440,10 +440,10 @@ export const runPublisher = async ({
     return plan
   }
 
-  const password = env[PUBLISH_TARGET.passwordEnv]
+  const password = env[PUBLISH_TARGET.envName]
   if (typeof password !== 'string' || password.length === 0) {
     throw new Error(
-      `Missing ${PUBLISH_TARGET.passwordEnv}; nothing was published. Add the app password for ${PUBLISH_TARGET.did} as the ${PUBLISH_TARGET.passwordEnv} secret in the release environment and re-run.`,
+      `Missing ${PUBLISH_TARGET.envName}; nothing was published. Add the app password for ${PUBLISH_TARGET.did} as the ${PUBLISH_TARGET.envName} secret in the release environment and re-run.`,
     )
   }
 

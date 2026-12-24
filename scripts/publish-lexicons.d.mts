@@ -5,7 +5,7 @@ export interface PublishTarget {
   readonly collection: string
   readonly dnsName: string
   readonly dnsZone: string
-  readonly passwordEnv: string
+  readonly envName: string
 }
 
 export const PUBLISH_TARGET: PublishTarget
