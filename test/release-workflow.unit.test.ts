@@ -130,15 +130,27 @@ describe('release workflow', () => {
     expect(releaseWorkflow).not.toMatch(/^\s+run: npm publish/m)
   })
 
-  test('publishes org.hypercerts.view.* Lexicons from the release environment after validation', () => {
+  test('publishes org.hypercerts.view.* Lexicons only for unreleased versions, before tagging', () => {
     expect(releaseWorkflow).toContain('environment: release')
     expect(releaseWorkflow).not.toContain('npm run lint:config')
     expect(
       workflowStep(releaseWorkflow, 'Publish org.hypercerts.view.* Lexicons'),
     ).toBe(`      - name: Publish org.hypercerts.view.* Lexicons
+        # Skipped for released versions so a re-run cannot overwrite newer records.
+        if: steps.preflight.outputs.publish == 'true'
         env:
           HYPERCERTS_VIEW_LEXICON_APP_PASSWORD: \${{ secrets.HYPERCERTS_VIEW_LEXICON_APP_PASSWORD }}
         run: node scripts/publish-lexicons.mjs publish
-`)
+
+      # The package is private, so Changesets emits a tag-only release and does
+      # not run npm publish. This action creates the tag and GitHub Release.`)
+    const positions = [
+      'run: npm run build',
+      'name: Check existing tag and GitHub Release',
+      'name: Publish org.hypercerts.view.* Lexicons',
+      'name: Create tag and GitHub Release',
+    ].map((marker) => releaseWorkflow.indexOf(marker))
+    expect(positions).not.toContain(-1)
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
   })
 })

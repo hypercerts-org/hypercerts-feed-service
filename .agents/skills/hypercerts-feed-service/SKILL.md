@@ -16,11 +16,11 @@ Use this skill to build a client for, test, or debug the Hypercerts Feed Service
 | Staging     | `https://dev.feed.hypercerts.dev`  |
 | Test        | `https://test.feed.hypercerts.dev` |
 
-`GET /health` only shows the process is alive. The legacy MaEarth feed (`org.hypercerts.feed.defs#maearthFeed`) is experimental and must be enabled per deployment with `MAEARTH_FEED_ENABLED=true`. If a host returns `UnsupportedFeed` for that legacy feed, it is off there or the change has not been redeployed. The `certified-network` and `following-activity` view feeds are registered by default and are not gated by that flag. The shared `org.hypercerts.view.*` Lexicons are published when the views service goes live, with no beta namespace.
+`GET /health` only shows the process is alive. The legacy MaEarth feed (`org.hypercerts.feed.defs#maearthFeed`) is experimental and must be enabled per deployment with `MAEARTH_FEED_ENABLED=true`. If a host returns `UnsupportedFeed` for that legacy feed, it is off there or the change has not been redeployed. The `certified-network` and `following-activity` view feeds are registered by default and are not gated by that flag. The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow (see `docs/RELEASING.md`), with no beta namespace.
 
 ## View procedures (`org.hypercerts.view.*`)
 
-The shared `org.hypercerts.view.*` Lexicons are published when the views service goes live, with no beta namespace.
+The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow (see `docs/RELEASING.md`), with no beta namespace.
 
 ```text
 POST /xrpc/org.hypercerts.view.getFeed           # itemView/groupView rows + actors + records

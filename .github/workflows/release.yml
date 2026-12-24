@@ -162,11 +162,6 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Publish org.hypercerts.view.* Lexicons
-        env:
-          HYPERCERTS_VIEW_LEXICON_APP_PASSWORD: ${{ secrets.HYPERCERTS_VIEW_LEXICON_APP_PASSWORD }}
-        run: node scripts/publish-lexicons.mjs publish
-
       - name: Check existing tag and GitHub Release
         id: preflight
         env:
@@ -221,6 +216,13 @@ jobs:
               exit 1
               ;;
           esac
+
+      - name: Publish org.hypercerts.view.* Lexicons
+        # Skipped for released versions so a re-run cannot overwrite newer records.
+        if: steps.preflight.outputs.publish == 'true'
+        env:
+          HYPERCERTS_VIEW_LEXICON_APP_PASSWORD: ${{ secrets.HYPERCERTS_VIEW_LEXICON_APP_PASSWORD }}
+        run: node scripts/publish-lexicons.mjs publish
 
       # The package is private, so Changesets emits a tag-only release and does
       # not run npm publish. This action creates the tag and GitHub Release.

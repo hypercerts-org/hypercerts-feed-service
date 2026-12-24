@@ -24,7 +24,7 @@ For local development, copy `.env.example` to `.env`. For deployment, copy its v
 | `TRUSTED_QUALITY_LABELER_DIDS`   |       no |     empty | Comma-separated labeler DIDs trusted for current HappyView quality-label rows          |
 | `MAEARTH_FEED_ENABLED`           |       no |   `false` | `true` registers the experimental MaEarth feed; unset or `false` leaves it off         |
 
-`MAEARTH_FEED_ENABLED` gates only the legacy MaEarth feed; the `certified-network` and `following-activity` view feeds are always registered. The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow from the `release` environment, with no beta namespace; see [Publishing `org.hypercerts.view.*` Lexicons](RELEASING.md#publishing-org-hypercerts-view-lexicons).
+`MAEARTH_FEED_ENABLED` gates only the legacy MaEarth feed; the `certified-network` and `following-activity` view feeds are always registered. The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow from the `release` environment, with no beta namespace; see [Publishing `org.hypercerts.view.*` Lexicons](RELEASING.md#publishing-orghypercertsview-lexicons).
 
 For example, set `SERVICE_DID=did:web:dev.feed.hypercerts.dev` only when `https://dev.feed.hypercerts.dev` routes to this service; clients can discover its XRPC endpoint using `did:web:dev.feed.hypercerts.dev#hypercerts_feed`. This service does not publish a signing key: it verifies callers using their own DID documents. The DID service entry is for discovery and does not change JWT audience validation.
 
@@ -46,7 +46,7 @@ Before cutover, grant the service read-only access to all runtime tables listed 
 
 ## Lexicon publication
 
-The Release workflow publishes changed `org.hypercerts.view.*` Lexicons to the Hypercerts authority repo (`did:plc:s4puetfspot742ai7y4otuel` on `lionsmane.us-east.host.bsky.network`) after exact-commit validation. It needs the one-time Cloudflare TXT record `_lexicon.view.hypercerts.org` with value `did=did:plc:s4puetfspot742ai7y4otuel` in the `hypercerts.org` zone and the `HYPERCERTS_VIEW_LEXICON_APP_PASSWORD` secret in the `release` environment. It verifies the TXT answer on the zone's authoritative nameservers, creates or updates only changed records, verifies each read-back with `getRecord`, and never deletes records. See [`docs/RELEASING.md`](RELEASING.md#publishing-org-hypercerts-view-lexicons).
+The Release workflow publishes changed `org.hypercerts.view.*` Lexicons to the Hypercerts authority repo (`did:plc:s4puetfspot742ai7y4otuel` on `lionsmane.us-east.host.bsky.network`) after exact-commit validation. It needs the one-time Cloudflare TXT record `_lexicon.view.hypercerts.org` with value `did=did:plc:s4puetfspot742ai7y4otuel` in the `hypercerts.org` zone and the `HYPERCERTS_VIEW_LEXICON_APP_PASSWORD` secret in the `release` environment. It verifies the TXT answer on the zone's authoritative nameservers, creates or updates only changed records, verifies each read-back with `getRecord`, and never deletes records. See [`docs/RELEASING.md`](RELEASING.md#publishing-orghypercertsview-lexicons).
 
 ## Deployment
 

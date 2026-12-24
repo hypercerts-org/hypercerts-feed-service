@@ -18,8 +18,8 @@ Commit the generated `.changeset/*.md` file with the pull request. Local develop
 2. A push to `main` with pending Changesets creates or updates one pull request from `changeset-release/main` titled **Release**. That pull request updates `package.json`, `package-lock.json`, and `CHANGELOG.md`.
 3. GitHub creates CI runs for the automation-owned Release pull request in an approval-required state. A maintainer with write access must select **Approve workflows to run** in the pull request merge box. Do not merge the Release pull request until its full CI run passes, including the disposable PostgreSQL integration tests.
 4. Review and merge **Release**. The release workflow checks out the exact merge commit, installs dependencies without implicit lifecycle scripts, explicitly rebuilds required native dependencies, and reruns type-checking, unit tests, PostgreSQL integration tests, and the production build.
-5. After validation, the workflow publishes any changed `org.hypercerts.view.*` Lexicons to AT Protocol from the `release` environment. It verifies the authoritative `_lexicon.view.hypercerts.org` TXT record first, creates or updates only changed records, verifies each `getRecord` read-back, and skips DNS and authentication when nothing changed. A missing or wrong DNS record or missing `HYPERCERTS_VIEW_LEXICON_APP_PASSWORD` fails before tagging.
-6. The workflow then checks whether the derived tag and GitHub Release already both exist. It does nothing when both exist, fails when only one exists, and otherwise creates the tag and GitHub Release from the generated changelog. It does not publish to npm or deploy the service.
+5. After validation, the workflow checks whether the derived tag and GitHub Release already both exist. It does nothing when both exist and fails when only one exists.
+6. When neither exists, the workflow publishes any changed `org.hypercerts.view.*` Lexicons from the `release` environment (see below), then creates the tag and GitHub Release from the generated changelog. A failed publication (for example a missing DNS record or app password) stops the run before tagging; fix the cause and re-run the job. It does not publish to npm or deploy the service.
 
 ## Publishing `org.hypercerts.view.*` Lexicons
 
@@ -27,13 +27,13 @@ The Release workflow publishes only the six `org.hypercerts.view.*` Lexicons own
 
 Configuration lives in `scripts/publish-lexicons.mjs`: authority DID `did:plc:s4puetfspot742ai7y4otuel`, PDS `https://lionsmane.us-east.host.bsky.network`, collection `com.atproto.lexicon.schema`, and DNS name `_lexicon.view.hypercerts.org` in the `hypercerts.org` Cloudflare zone.
 
-Before the first publication, an operator must add these one-time items in the repository and DNS:
+Before the first publication, an operator must add these one-time items in GitHub settings and DNS:
 
 - Cloudflare TXT record in the `hypercerts.org` zone: `_lexicon.view.hypercerts.org` with value `did=did:plc:s4puetfspot742ai7y4otuel`. Verify against the authoritative nameserver: `dig +short TXT _lexicon.view.hypercerts.org @albert.ns.cloudflare.com`. Public resolvers may have cached the missing record for up to 30 minutes; the workflow queries Cloudflare's nameservers directly and is not blocked by that cache.
 - An app password for `did:plc:s4puetfspot742ai7y4otuel` stored as the `HYPERCERTS_VIEW_LEXICON_APP_PASSWORD` secret in the `release` environment. The workflow uses it only to create an AT Protocol session and write changed records; it never prints the password or token.
 
-The workflow runs `node scripts/publish-lexicons.mjs publish`. To preview without credentials or writes, run `node scripts/publish-lexicons.mjs plan` locally. Unchanged releases log a no-op and skip DNS preflight and authentication.
+The workflow runs `node scripts/publish-lexicons.mjs publish` only for a version that has no tag or GitHub Release yet, so re-running a finished release cannot overwrite newer records. It verifies the authoritative `_lexicon.view.hypercerts.org` TXT record first, creates or updates only changed records, and verifies each `getRecord` read-back. Do not re-run an older, never-tagged release after a newer one has published: it would write the older Lexicons back. To preview without credentials or writes, run `node scripts/publish-lexicons.mjs plan` locally. Unchanged releases log a no-op and skip DNS preflight and authentication.
 
 The repository setting **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** must be enabled so the version workflow can create or update **Release**.
 
-The workflow uses only the automatically provided `GITHUB_TOKEN`. Current GitHub behavior creates `pull_request` workflow runs for automation-created or updated pull requests in an approval-required state. Using an organization-owned GitHub App installation token later would allow those CI runs to begin without manual approval while preserving the same Release pull request flow.
+GitHub API operations in the workflow use the automatically provided `GITHUB_TOKEN`; Lexicon publication also uses the `HYPERCERTS_VIEW_LEXICON_APP_PASSWORD` secret in the `release` environment. Current GitHub behavior creates `pull_request` workflow runs for automation-created or updated pull requests in an approval-required state. Using an organization-owned GitHub App installation token later would allow those CI runs to begin without manual approval while preserving the same Release pull request flow.

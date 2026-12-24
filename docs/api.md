@@ -289,7 +289,7 @@ The planner decides the physical plan. There is **no `EXPLAIN (ANALYZE, BUFFERS)
 
 ## View feeds (`org.hypercerts.view.*`)
 
-The view procedures serve the typed view contract over the same current HappyView state. They do not change the legacy `org.hypercerts.feed.*` procedures, which keep their existing request, response, and selection behavior. The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow, with no beta namespace; see [docs/RELEASING.md](RELEASING.md#publishing-org-hypercerts-view-lexicons).
+The view procedures serve the typed view contract over the same current HappyView state. They do not change the legacy `org.hypercerts.feed.*` procedures, which keep their existing request, response, and selection behavior. The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow, with no beta namespace; see [docs/RELEASING.md](RELEASING.md#publishing-orghypercertsview-lexicons).
 
 ```text
 POST /xrpc/org.hypercerts.view.getFeedSkeleton
