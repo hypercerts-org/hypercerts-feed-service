@@ -63,6 +63,7 @@ const viewSkeleton = new ViewFeedSkeletonService()
 const viewHydrated = new ViewHydratedFeedService(
   viewActors,
   viewRecords,
+  config.viewImageUrls,
   logger,
 )
 const auth = createConfiguredServiceAuth(config)

@@ -936,7 +936,9 @@ const assertHydratedPage2Actor = (actors) => {
   const certPageActor = actors.find((actor) => actor.did === author)
   assert(
     certPageActor?.displayName === 'Smoke Author' &&
-      certPageActor?.avatar === 'https://example.com/avatar.png' &&
+      certPageActor?.avatar?.$type === 'org.hypercerts.defs#uri' &&
+      certPageActor?.avatar?.uri === 'https://example.com/avatar.png' &&
+      certPageActor?.avatarUrl === 'https://example.com/avatar.png' &&
       certPageActor?.isOrganization === true,
     'hydrated page 2 must include the author actor view',
   )
@@ -955,8 +957,11 @@ const assertHydratedPage2Records = (records) => {
   assert(
     activityRecordView?.title === 'Smoke activity' &&
       activityRecordView?.locationCount === 2 &&
-      activityRecordView?.image?.$type === 'org.hypercerts.defs#smallImage',
-    'activityRecordView must include title, locationCount, and smallImage',
+      activityRecordView?.image?.$type === 'org.hypercerts.defs#smallImage' &&
+      typeof activityRecordView?.imageUrl === 'string' &&
+      activityRecordView.imageUrl.includes(author) &&
+      activityRecordView.imageUrl.includes(blobCid),
+    'activityRecordView must include title, locationCount, smallImage, and imageUrl',
   )
   const collectionRecordView = records.find(
     (record) =>
@@ -965,8 +970,9 @@ const assertHydratedPage2Records = (records) => {
   assert(
     collectionRecordView?.title === 'Smoke project collection' &&
       collectionRecordView?.collectionType === 'project' &&
-      collectionRecordView?.itemCount === 2,
-    'collectionRecordView must include title, collectionType, and itemCount',
+      collectionRecordView?.itemCount === 2 &&
+      collectionRecordView?.imageUrl === 'https://example.com/collection.png',
+    'collectionRecordView must include title, collectionType, itemCount, and imageUrl',
   )
 }
 

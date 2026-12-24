@@ -1,3 +1,4 @@
+import { DEFAULT_VIEW_IMAGE_URLS } from '../src/views/image-urls.js'
 import type { QueryResultRow } from 'pg'
 import { LexServerAuthError } from '@atproto/lex-server'
 import pino from 'pino'
@@ -171,7 +172,7 @@ const buildViewApp = (
   const views: AppViewServices = {
     registry,
     skeleton: new ViewFeedSkeletonService(),
-    hydrated: new ViewHydratedFeedService(actors, records),
+    hydrated: new ViewHydratedFeedService(actors, records, imageUrls),
   }
   const app = createApp(
     compatibleDatabase,
@@ -250,6 +251,8 @@ const credentialsFor = (
   },
 })
 
+const imageUrls = DEFAULT_VIEW_IMAGE_URLS
+
 describe('view HTTP routes', () => {
   it('serves public describeViews without authentication or feed queries', async () => {
     let queryCalls = 0
@@ -272,7 +275,11 @@ describe('view HTTP routes', () => {
         views: {
           registry,
           skeleton: new ViewFeedSkeletonService(),
-          hydrated: new ViewHydratedFeedService(fakeActors(), fakeRecords()),
+          hydrated: new ViewHydratedFeedService(
+            fakeActors(),
+            fakeRecords(),
+            imageUrls,
+          ),
         },
       },
       new Metrics(),
@@ -658,6 +665,7 @@ describe('view HTTP routes', () => {
               hydrated: new ViewHydratedFeedService(
                 fakeActors(),
                 fakeRecords(),
+                imageUrls,
               ),
             },
           },

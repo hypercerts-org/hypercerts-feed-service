@@ -1,5 +1,10 @@
 import { isValidDid, type DidString } from '@atproto/syntax'
 
+import {
+  loadViewImageUrls,
+  type ViewImageUrlTemplates,
+} from './views/image-urls.js'
+
 /** Runtime settings for the standalone feed service and its read-only database pool. */
 export interface Config {
   /** TCP interface used by the HTTP server. */
@@ -34,6 +39,8 @@ export interface Config {
   readonly trustedQualityLabelerDids: readonly string[]
   /** Registers the experimental MaEarth Following feed. Off unless explicitly enabled. */
   readonly maearthFeedEnabled: boolean
+  /** Display URL templates for view avatars and record images. */
+  readonly viewImageUrls: ViewImageUrlTemplates
   /** Pino logging threshold. */
   readonly logLevel: string
 }
@@ -219,6 +226,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
       120_000,
     ),
     trustedQualityLabelerDids,
+    viewImageUrls: loadViewImageUrls(env),
     maearthFeedEnabled: booleanEnv(env, 'MAEARTH_FEED_ENABLED', false),
     logLevel:
       env.LOG_LEVEL === undefined || env.LOG_LEVEL === ''

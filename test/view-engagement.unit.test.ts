@@ -1,3 +1,4 @@
+import { DEFAULT_VIEW_IMAGE_URLS } from '../src/views/image-urls.js'
 import { jsonToLex, type JsonObject } from '@atproto/lex'
 import { describe, expect, it } from 'vitest'
 
@@ -243,6 +244,8 @@ const engagementCountsFor = (
   custom: new Map(uris.map((uri) => [uri, counts])),
 })
 
+const imageUrls = DEFAULT_VIEW_IMAGE_URLS
+
 describe('PostgresViewEngagementReader', () => {
   it('skips PostgreSQL for an empty batch', async () => {
     const database: ViewEngagementQueryExecutor = {
@@ -392,6 +395,7 @@ describe('engagement record views', () => {
       context,
       undefined,
       followingRecordViews,
+      imageUrls,
       engagementCustomRecordViews,
       { likeCount: 2, repostCount: 0, replyCount: 1 },
     )
@@ -415,6 +419,7 @@ describe('engagement record views', () => {
         context,
         undefined,
         followingRecordViews,
+        imageUrls,
         engagementCustomRecordViews,
         {},
       ),
@@ -430,6 +435,7 @@ describe('engagement record views', () => {
         undefined,
         otherCid,
         followingRecordViews,
+        imageUrls,
         engagementCustomRecordViews,
         { likeCount: 0, repostCount: 1.5, replyCount: -1 },
       ),
@@ -446,6 +452,7 @@ describe('engagement record views', () => {
         undefined,
         undefined,
         followingRecordViews,
+        imageUrls,
         engagementCustomRecordViews,
         { likeCount: 0, repostCount: 0, replyCount: 0 },
       ),
@@ -480,6 +487,7 @@ describe('engagement record views', () => {
         context,
         undefined,
         certifiedRecordViews,
+        imageUrls,
         undefined,
         counts,
       ),
@@ -496,6 +504,7 @@ describe('engagement record views', () => {
         context,
         undefined,
         followingRecordViews,
+        imageUrls,
         engagementCustomRecordViews,
       ),
     ).toEqual({
@@ -532,6 +541,7 @@ describe('engagement record views', () => {
         context,
         undefined,
         followingRecordViews,
+        imageUrls,
         [invalidEngagement],
         { likeCount: 1 },
       ),
@@ -547,6 +557,7 @@ describe('engagement record views', () => {
         undefined,
         otherCid,
         followingRecordViews,
+        imageUrls,
         [invalidEngagement],
         { likeCount: 1 },
       ),
@@ -567,6 +578,7 @@ describe('engagement record views', () => {
         }),
         undefined,
         certifiedRecordViews,
+        imageUrls,
       ),
     ).toEqual({
       $type: 'org.hypercerts.view.defs#recordViewBasic',
@@ -585,6 +597,7 @@ describe('engagement record views', () => {
         }),
         undefined,
         certifiedRecordViews,
+        imageUrls,
       ),
     ).toEqual({
       $type: 'org.hypercerts.view.defs#updateRecordView',
@@ -601,6 +614,7 @@ describe('engagement record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(activityWithLargeImage).toEqual({
       $type: 'org.hypercerts.view.defs#activityRecordView',
@@ -618,6 +632,7 @@ describe('engagement record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(collectionWithoutLargeCompatibleImage).toMatchObject({
       $type: 'org.hypercerts.view.defs#collectionRecordView',
@@ -636,6 +651,7 @@ describe('engagement record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(updateWithWrongImageUnion).toEqual({
       $type: 'org.hypercerts.view.defs#updateRecordView',
@@ -652,6 +668,7 @@ describe('engagement record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(updateWithBlobImage).toMatchObject({
       $type: 'org.hypercerts.view.defs#updateRecordView',
@@ -709,7 +726,7 @@ describe('ViewHydratedFeedService engagement batching', () => {
     const actors = new FakeActorReader()
     const records = new FakeRecordReader()
     const engagement = new PostgresViewEngagementReader(database)
-    const service = new ViewHydratedFeedService(actors, records)
+    const service = new ViewHydratedFeedService(actors, records, imageUrls)
 
     const output = await service.getFeed(
       resolvedFor(rows, followingRecordViews, {
@@ -747,6 +764,7 @@ describe('ViewHydratedFeedService engagement batching', () => {
     const smallService = new ViewHydratedFeedService(
       smallActors,
       new FakeRecordReader(),
+      imageUrls,
     )
     const smallOutput = await smallService.getFeed(
       resolvedFor([itemRow(updateUri)], followingRecordViews, {
@@ -778,9 +796,11 @@ describe('ViewHydratedFeedService engagement batching', () => {
         return Promise.resolve(engagementCountsFor(uris, {}))
       },
     }
-    const output = await new ViewHydratedFeedService(actors, records).getFeed(
-      resolvedFor([], followingRecordViews, options),
-    )
+    const output = await new ViewHydratedFeedService(
+      actors,
+      records,
+      imageUrls,
+    ).getFeed(resolvedFor([], followingRecordViews, options))
 
     expect(actors.calls).toEqual([])
     expect(records.calls).toEqual([])
@@ -825,6 +845,7 @@ describe('ViewHydratedFeedService engagement batching', () => {
     const unavailable = await new ViewHydratedFeedService(
       actors,
       records,
+      imageUrls,
     ).getFeed(
       resolvedFor(rows, followingRecordViews, {
         customRecordViews: [FOLLOWING_ACTIVITY_ENGAGEMENT_VIEW],
@@ -854,6 +875,7 @@ describe('ViewHydratedFeedService engagement batching', () => {
     const recordsWithoutCounts = await new ViewHydratedFeedService(
       actors,
       new FakeRecordReader(),
+      imageUrls,
     ).getFeed(
       resolvedFor([itemRow(updateUri)], followingRecordViews, {
         customRecordViews: [FOLLOWING_ACTIVITY_ENGAGEMENT_VIEW],
@@ -925,9 +947,11 @@ describe('ViewHydratedFeedService engagement batching', () => {
       ]),
     )
 
-    const output = await new ViewHydratedFeedService(actors, records).getFeed(
-      resolvedFor(rows, certifiedRecordViews),
-    )
+    const output = await new ViewHydratedFeedService(
+      actors,
+      records,
+      imageUrls,
+    ).getFeed(resolvedFor(rows, certifiedRecordViews))
 
     expect(records.calls).toEqual([
       [activityUri, collectionUri, updateUri, targetUri],

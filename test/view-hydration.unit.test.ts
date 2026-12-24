@@ -4,6 +4,7 @@ import pino from 'pino'
 import { describe, expect, it, vi } from 'vitest'
 
 import { buildActorViewBasic } from '../src/views/actor-views.js'
+import { DEFAULT_VIEW_IMAGE_URLS } from '../src/views/image-urls.js'
 import {
   PostgresViewActorReader,
   type ViewActorContext,
@@ -235,74 +236,105 @@ const expectValidFeedOutput = (output: unknown): void => {
   expect(() => feedOutput.schema.parse(output)).not.toThrow()
 }
 
+const imageUrls = DEFAULT_VIEW_IMAGE_URLS
+
 describe('actor views', () => {
   it('falls back to a DID-only view with isOrganization false without a meaningful profile', () => {
-    expect(buildActorViewBasic(actorDid, undefined)).toEqual({
+    expect(buildActorViewBasic(actorDid, undefined, imageUrls)).toEqual({
       did: actorDid,
       isOrganization: false,
     })
     expect(
-      buildActorViewBasic(actorDid, {
-        did: actorDid,
-        isOrganization: true,
-        certifiedProfile: profile(),
-      }),
+      buildActorViewBasic(
+        actorDid,
+        {
+          did: actorDid,
+          isOrganization: true,
+          certifiedProfile: profile(),
+        },
+        imageUrls,
+      ),
     ).toEqual({ did: actorDid, isOrganization: true })
     expect(
-      buildActorViewBasic(actorDid, {
-        did: actorDid,
-        isOrganization: false,
-        certifiedProfile: profile({
-          $type: 'app.bsky.actor.profile',
-          displayName: 'Wrong profile',
-        }),
-      }),
+      buildActorViewBasic(
+        actorDid,
+        {
+          did: actorDid,
+          isOrganization: false,
+          certifiedProfile: profile({
+            $type: 'app.bsky.actor.profile',
+            displayName: 'Wrong profile',
+          }),
+        },
+        imageUrls,
+      ),
     ).toEqual({ did: actorDid, isOrganization: false })
   })
 
-  it('projects meaningful profile display name and URI avatar only', () => {
+  it('projects profile display name with URI and blob avatars', () => {
     expect(
-      buildActorViewBasic(actorDid, {
-        did: actorDid,
-        isOrganization: true,
-        certifiedProfile: profile({
-          displayName: 'Certified Actor',
-          avatar: uriImage('https://example.com/avatar.png'),
-        }),
-      }),
+      buildActorViewBasic(
+        actorDid,
+        {
+          did: actorDid,
+          isOrganization: true,
+          certifiedProfile: profile({
+            displayName: 'Certified Actor',
+            avatar: uriImage('https://example.com/avatar.png'),
+          }),
+        },
+        imageUrls,
+      ),
     ).toEqual({
       did: actorDid,
       isOrganization: true,
       displayName: 'Certified Actor',
-      avatar: 'https://example.com/avatar.png',
+      avatar: {
+        $type: 'org.hypercerts.defs#uri',
+        uri: 'https://example.com/avatar.png',
+      },
+      avatarUrl: 'https://example.com/avatar.png',
     })
 
     expect(
-      buildActorViewBasic(actorDid, {
-        did: actorDid,
-        isOrganization: false,
-        certifiedProfile: profile({
-          displayName: 'Blob Actor',
-          avatar: smallImage(),
-        }),
-      }),
+      buildActorViewBasic(
+        actorDid,
+        {
+          did: actorDid,
+          isOrganization: false,
+          certifiedProfile: profile({
+            displayName: 'Blob Actor',
+            avatar: smallImage(),
+          }),
+        },
+        imageUrls,
+      ),
     ).toEqual({
       did: actorDid,
       isOrganization: false,
       displayName: 'Blob Actor',
+      avatar: {
+        $type: 'org.hypercerts.defs#smallImage',
+        image: parsedBlob(blobJson()),
+      },
+      avatarUrl: `https://cdn.bsky.app/img/avatar_thumbnail/plain/${actorDid}/${blobCid}@jpeg`,
     })
   })
 
   it('omits an oversized display name instead of truncating', () => {
     expect(
-      buildActorViewBasic(actorDid, {
-        did: actorDid,
-        isOrganization: false,
-        certifiedProfile: profile({
-          displayName: 'a'.repeat(641),
-          description: 'Meaningful fallback content',
-        }),
-      }),
+      buildActorViewBasic(
+        actorDid,
+        {
+          did: actorDid,
+          isOrganization: false,
+          certifiedProfile: profile({
+            displayName: 'a'.repeat(641),
+            description: 'Meaningful fallback content',
+          }),
+        },
+        imageUrls,
+      ),
     ).toEqual({ did: actorDid, isOrganization: false })
   })
 })
@@ -485,6 +517,7 @@ describe('record views', () => {
       activityContext,
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(activityRecordView).toEqual({
       $type: 'org.hypercerts.view.defs#activityRecordView',
@@ -496,6 +529,7 @@ describe('record views', () => {
         $type: 'org.hypercerts.defs#smallImage',
         image: parsedBlob(blobJson()),
       },
+      imageUrl: `https://cdn.bsky.app/img/feed_thumbnail/plain/${actorDid}/${blobCid}@jpeg`,
       createdAt,
       startDate: '2026-07-01T00:00:00.000Z',
       endDate: '2026-07-31T00:00:00.000Z',
@@ -519,6 +553,7 @@ describe('record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(collectionRecordView).toEqual({
       $type: 'org.hypercerts.view.defs#collectionRecordView',
@@ -531,6 +566,7 @@ describe('record views', () => {
         $type: 'org.hypercerts.defs#uri',
         uri: 'https://example.com/avatar.png',
       },
+      imageUrl: 'https://example.com/avatar.png',
       createdAt,
       itemCount: 3,
     })
@@ -547,6 +583,7 @@ describe('record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(updateRecordView).toEqual({
       $type: 'org.hypercerts.view.defs#updateRecordView',
@@ -558,6 +595,7 @@ describe('record views', () => {
         $type: 'org.hypercerts.defs#uri',
         uri: 'https://example.com/report.png',
       },
+      imageUrl: 'https://example.com/report.png',
       createdAt,
       target: { uri: targetUri, cid },
     })
@@ -573,6 +611,7 @@ describe('record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(collectionRecordView).toMatchObject({
       $type: 'org.hypercerts.view.defs#collectionRecordView',
@@ -590,6 +629,7 @@ describe('record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(updateRecordView).toMatchObject({
       $type: 'org.hypercerts.view.defs#updateRecordView',
@@ -609,6 +649,7 @@ describe('record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(missingTitle).toEqual({
       $type: 'org.hypercerts.view.defs#recordViewBasic',
@@ -626,6 +667,7 @@ describe('record views', () => {
       }),
       undefined,
       followingActivityRecordViews,
+      imageUrls,
     )
     expect(unsupportedByFeed).toEqual({
       $type: 'org.hypercerts.view.defs#recordViewBasic',
@@ -652,6 +694,7 @@ describe('record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(view).toEqual({
       $type: 'org.hypercerts.view.defs#updateRecordView',
@@ -671,6 +714,7 @@ describe('record views', () => {
       }),
       undefined,
       certifiedRecordViews,
+      imageUrls,
     )
     expect(activity).toEqual({
       $type: 'org.hypercerts.view.defs#activityRecordView',
@@ -699,6 +743,7 @@ describe('record views', () => {
       activityContext,
       cid,
       certifiedRecordViews,
+      imageUrls,
       [
         {
           $type: customViewType,
@@ -753,6 +798,7 @@ describe('record views', () => {
           activityContext,
           undefined,
           certifiedRecordViews,
+          imageUrls,
           customRecordViews,
         ),
       ).toMatchObject({
@@ -766,6 +812,7 @@ describe('record views', () => {
           undefined,
           cid,
           { shared: ['recordViewBasic'], custom: [customViewType] },
+          imageUrls,
           customRecordViews,
         ),
       ).toEqual({
@@ -776,13 +823,121 @@ describe('record views', () => {
     }
   })
 
+  it('omits or keeps image refs and URLs according to source kind and scheme', () => {
+    const httpAvatar = buildActorViewBasic(
+      actorDid,
+      {
+        did: actorDid,
+        isOrganization: false,
+        certifiedProfile: profile({
+          displayName: 'HTTP Actor',
+          avatar: uriImage('http://example.com/avatar.png'),
+        }),
+      },
+      imageUrls,
+    )
+    expect(httpAvatar).toEqual({
+      did: actorDid,
+      isOrganization: false,
+      displayName: 'HTTP Actor',
+      avatar: {
+        $type: 'org.hypercerts.defs#uri',
+        uri: 'http://example.com/avatar.png',
+      },
+    })
+    for (const avatar of [
+      smallImage({ mimeType: 'application/pdf' }),
+      { $type: 'org.hypercerts.defs#smallImage', image: { broken: true } },
+    ]) {
+      expect(
+        buildActorViewBasic(
+          actorDid,
+          {
+            did: actorDid,
+            isOrganization: false,
+            certifiedProfile: profile({ displayName: 'Bad Avatar', avatar }),
+          },
+          imageUrls,
+        ),
+      ).toEqual({
+        did: actorDid,
+        isOrganization: false,
+      })
+    }
+
+    const otherUri = `at://${otherDid}/org.hypercerts.claim.activity/3kpn`
+    const recordUri = 'https://example.com/record.png'
+    expect(
+      buildRecordViewBasic(
+        otherUri,
+        recordContext(otherUri, 'org.hypercerts.claim.activity', {
+          $type: 'org.hypercerts.claim.activity',
+          title: 'Basic',
+          image: smallImage(),
+        }),
+        undefined,
+        imageUrls,
+      ),
+    ).toEqual({
+      $type: 'org.hypercerts.view.defs#recordViewBasic',
+      uri: otherUri,
+      cid,
+      subtype: 'activity',
+      title: 'Basic',
+      image: {
+        $type: 'org.hypercerts.defs#smallImage',
+        image: parsedBlob(blobJson()),
+      },
+      imageUrl: `https://cdn.bsky.app/img/feed_thumbnail/plain/${otherDid}/${blobCid}@jpeg`,
+    })
+    expect(
+      buildRecordViewBasic(
+        targetUri,
+        recordContext(targetUri, 'org.hypercerts.claim.activity', {
+          $type: 'org.hypercerts.claim.activity',
+          title: 'HTTP Basic',
+          image: uriImage('http://example.com/basic.png'),
+        }),
+        undefined,
+        imageUrls,
+      ),
+    ).toEqual({
+      $type: 'org.hypercerts.view.defs#recordViewBasic',
+      uri: targetUri,
+      cid,
+      subtype: 'activity',
+      title: 'HTTP Basic',
+      image: {
+        $type: 'org.hypercerts.defs#uri',
+        uri: 'http://example.com/basic.png',
+      },
+    })
+    expect(
+      buildRecordView(
+        activityUri,
+        recordContext(activityUri, 'org.hypercerts.claim.activity', {
+          $type: 'org.hypercerts.claim.activity',
+          title: 'URI Image',
+          image: uriImage(recordUri),
+        }),
+        undefined,
+        certifiedRecordViews,
+        imageUrls,
+      ),
+    ).toMatchObject({
+      imageUrl: recordUri,
+    })
+  })
+
   it('builds basic views with field limits and fallback CIDs', () => {
-    expect(buildRecordViewBasic(targetUri, undefined, cid)).toEqual({
+    expect(buildRecordViewBasic(targetUri, undefined, cid, imageUrls)).toEqual({
       $type: 'org.hypercerts.view.defs#recordViewBasic',
       uri: targetUri,
       cid,
     })
-    expect(buildRecordViewBasic(targetUri, undefined, 'not-a-cid')).toEqual({
+    expect(
+      buildRecordViewBasic(targetUri, undefined, 'not-a-cid', imageUrls),
+    ).toEqual({
       $type: 'org.hypercerts.view.defs#recordViewBasic',
       uri: targetUri,
     })
@@ -795,6 +950,8 @@ describe('record views', () => {
         shortDescription: 'b'.repeat(501),
         image: uriImage('https://example.com/basic.png'),
       }),
+      undefined,
+      imageUrls,
     )
     expect(oversized).toEqual({
       $type: 'org.hypercerts.view.defs#recordViewBasic',
@@ -802,7 +959,11 @@ describe('record views', () => {
       cid,
       subtype: 'activity',
       title: 'a'.repeat(79),
-      image: 'https://example.com/basic.png',
+      image: {
+        $type: 'org.hypercerts.defs#uri',
+        uri: 'https://example.com/basic.png',
+      },
+      imageUrl: 'https://example.com/basic.png',
     })
   })
 })
@@ -847,9 +1008,11 @@ describe('ViewHydratedFeedService', () => {
       ]),
     )
     const { resolved, loadPage } = resolvedFor(rows, certifiedRecordViews)
-    const output = await new ViewHydratedFeedService(actors, records).getFeed(
-      resolved,
-    )
+    const output = await new ViewHydratedFeedService(
+      actors,
+      records,
+      imageUrls,
+    ).getFeed(resolved)
 
     expect(loadPage).toHaveBeenCalledTimes(1)
     expect(actors.calls).toEqual([[actorDid, viewerDid]])
@@ -893,9 +1056,11 @@ describe('ViewHydratedFeedService', () => {
     const actors = new FakeActorReader()
     const records = new FakeRecordReader()
     const { resolved } = resolvedFor(rows, certifiedRecordViews)
-    const output = await new ViewHydratedFeedService(actors, records).getFeed(
-      resolved,
-    )
+    const output = await new ViewHydratedFeedService(
+      actors,
+      records,
+      imageUrls,
+    ).getFeed(resolved)
 
     expect(actors.calls).toEqual([[actorDid]])
     expect(records.calls).toEqual([[activityUri, targetUri]])
@@ -922,9 +1087,11 @@ describe('ViewHydratedFeedService', () => {
       certifiedRecordViews,
       'next-cursor',
     )
-    const output = await new ViewHydratedFeedService(actors, records).getFeed(
-      resolved,
-    )
+    const output = await new ViewHydratedFeedService(
+      actors,
+      records,
+      imageUrls,
+    ).getFeed(resolved)
 
     expect(loadPage).toHaveBeenCalledTimes(1)
     expect(actors.calls).toEqual([])
@@ -971,6 +1138,7 @@ describe('ViewHydratedFeedService', () => {
     const output = await new ViewHydratedFeedService(
       new FakeActorReader(),
       records,
+      imageUrls,
     ).getFeed(resolved)
 
     expect(build).toHaveBeenCalledTimes(2)
@@ -1013,7 +1181,11 @@ describe('ViewHydratedFeedService', () => {
       undefined,
       [{ $type: customViewType, build, validate: customRecordViewSchema }],
     )
-    const service = new ViewHydratedFeedService(new FakeActorReader(), records)
+    const service = new ViewHydratedFeedService(
+      new FakeActorReader(),
+      records,
+      imageUrls,
+    )
     await service.getFeed(customFeed.resolved)
     expect(build).toHaveBeenCalledTimes(1)
 
@@ -1062,9 +1234,11 @@ describe('ViewHydratedFeedService', () => {
       ]),
     )
     const { resolved } = resolvedFor(rows, followingActivityRecordViews)
-    const output = await new ViewHydratedFeedService(actors, records).getFeed(
-      resolved,
-    )
+    const output = await new ViewHydratedFeedService(
+      actors,
+      records,
+      imageUrls,
+    ).getFeed(resolved)
 
     expect(output.records).toEqual([
       {
@@ -1131,7 +1305,7 @@ describe('ViewHydratedFeedService', () => {
       [{ $type: customViewType, build, validate: customRecordViewSchema }],
       hydrateRecords,
     )
-    const service = new ViewHydratedFeedService(actors, records)
+    const service = new ViewHydratedFeedService(actors, records, imageUrls)
     const output = await service.getFeed(resolved)
 
     expect(actors.calls).toEqual([[actorDid]])
@@ -1193,6 +1367,7 @@ describe('ViewHydratedFeedService', () => {
     const output = await new ViewHydratedFeedService(
       actors,
       records,
+      imageUrls,
       logger,
     ).getFeed(resolved)
 
@@ -1246,6 +1421,7 @@ describe('ViewHydratedFeedService', () => {
     const output = await new ViewHydratedFeedService(
       new FakeActorReader(),
       records,
+      imageUrls,
     ).getFeed(resolved)
 
     expect(output.records).toEqual([
@@ -1290,9 +1466,11 @@ it('hydrates only refs emitted by a capped actor-anchored group', async () => {
   const actors = new FakeActorReader()
   const records = new FakeRecordReader()
   const { resolved } = resolvedFor(grouped.entries, certifiedRecordViews)
-  const output = await new ViewHydratedFeedService(actors, records).getFeed(
-    resolved,
-  )
+  const output = await new ViewHydratedFeedService(
+    actors,
+    records,
+    imageUrls,
+  ).getFeed(resolved)
 
   expect(grouped.entries).toHaveLength(1)
   expect(actors.calls).toEqual([[actorDid, ...subjectDids.slice(0, 10)]])
@@ -1363,9 +1541,11 @@ it('hydrates a subject-anchored group shared record and only capped actor DIDs',
     grouped.entries,
     followingActivityRecordViews,
   )
-  const output = await new ViewHydratedFeedService(actors, records).getFeed(
-    resolved,
-  )
+  const output = await new ViewHydratedFeedService(
+    actors,
+    records,
+    imageUrls,
+  ).getFeed(resolved)
 
   expect(actors.calls).toEqual([actorDids.slice(0, 10)])
   expect(records.calls).toEqual([[projectUri]])
