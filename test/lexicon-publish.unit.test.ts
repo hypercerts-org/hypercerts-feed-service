@@ -247,6 +247,12 @@ describe('view Lexicon publisher', () => {
     expect(canonicalJson({ a: [3, 4] })).not.toBe(canonicalJson({ a: [4, 3] }))
   })
 
+  it('orders distinct Unicode JSON keys by code unit, not locale', () => {
+    const composed = canonicalJson({ '\u00e9': 1, 'e\u0301': 2 })
+    const decomposed = canonicalJson({ 'e\u0301': 2, '\u00e9': 1 })
+    expect(composed).toBe(decomposed)
+  })
+
   it('plans creates, updates, unchanged records, and reports network-only records', () => {
     const owned = [
       {

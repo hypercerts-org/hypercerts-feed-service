@@ -22,6 +22,12 @@ const authorityFix = (target = PUBLISH_TARGET) =>
 const isPlainObject = (value) =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+const compareJsonKeys = (left, right) => {
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
+}
+
 const sortJsonValue = (value) => {
   if (Array.isArray(value)) {
     return value.map(sortJsonValue)
@@ -31,7 +37,7 @@ const sortJsonValue = (value) => {
   }
   return Object.fromEntries(
     Object.keys(value)
-      .sort((left, right) => left.localeCompare(right))
+      .sort(compareJsonKeys)
       .map((key) => [key, sortJsonValue(value[key])]),
   )
 }
