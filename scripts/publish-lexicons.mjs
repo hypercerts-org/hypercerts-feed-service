@@ -494,7 +494,7 @@ export const runPublisher = async ({
   const password = env[PUBLISH_TARGET.envName]
   if (typeof password !== 'string' || password.length === 0) {
     throw new Error(
-      `Missing ${PUBLISH_TARGET.envName}; nothing was published. Add the app password for ${PUBLISH_TARGET.did} as the ${PUBLISH_TARGET.envName} secret in the release environment and re-run.`,
+      `Missing ${PUBLISH_TARGET.envName}; nothing was published. Add the app password for ${PUBLISH_TARGET.did} as the ${PUBLISH_TARGET.envName} secret in the Release environment and re-run.`,
     )
   }
 

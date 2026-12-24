@@ -131,7 +131,7 @@ describe('release workflow', () => {
   })
 
   test('publishes org.hypercerts.view.* Lexicons only for unreleased fresh versions, before tagging', () => {
-    expect(releaseWorkflow).toContain('environment: release')
+    expect(releaseWorkflow).toContain('environment: Release')
     expect(releaseWorkflow).toContain('group: release-publish')
     expect(releaseWorkflow).toContain('queue: max')
     expect(releaseWorkflow).toContain('fetch-tags: true')
