@@ -31,7 +31,7 @@ const sortJsonValue = (value) => {
   }
   return Object.fromEntries(
     Object.keys(value)
-      .sort()
+      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
       .map((key) => [key, sortJsonValue(value[key])]),
   )
 }
@@ -211,14 +211,7 @@ const requestJson = async (fetchImpl, url, init, description) => {
     body = undefined
   }
   if (!response.ok) {
-    const detail =
-      isPlainObject(body) && typeof body.message === 'string'
-        ? `: ${body.message}`
-        : ''
-
-    throw new Error(
-      `${description} failed with HTTP ${response.status}${detail}.`,
-    )
+    throw new Error(`${description} failed with HTTP ${response.status}.`)
   }
   if (!isPlainObject(body)) {
     throw new Error(`${description} returned a non-object JSON response.`)
@@ -240,7 +233,7 @@ const xrpcUrl = (target, method, params) => {
 export const listPublishedLexicons = async ({
   target = PUBLISH_TARGET,
   fetchImpl = fetch,
-}) => {
+} = {}) => {
   const published = new Map()
   let cursor
   do {
@@ -257,7 +250,7 @@ export const listPublishedLexicons = async ({
       `Listing published Lexicons from ${target.pds}`,
     )
     if (!Array.isArray(body.records)) {
-      throw new Error(
+      throw new TypeError(
         `Listing published Lexicons from ${target.pds} returned no records array.`,
       )
     }
@@ -311,16 +304,41 @@ const createSession = async ({ target, fetchImpl, password }) => {
   return body.accessJwt
 }
 
-const putLexiconRecord = async ({ target, fetchImpl, accessJwt, change }) => {
-  const record = { $type: target.collection, ...change.document }
-  const payload = {
-    repo: target.did,
+const getLatestCommit = async ({ target, fetchImpl }) => {
+  const url = xrpcUrl(target, 'com.atproto.sync.getLatestCommit', {
+    did: target.did,
+  })
+  const body = await requestJson(
+    fetchImpl,
+    url,
+    { headers: { accept: 'application/json' } },
+    `Reading the latest repo commit for ${target.did}`,
+  )
+  if (typeof body.cid !== 'string' || body.cid.length === 0) {
+    throw new TypeError(
+      `Reading the latest repo commit for ${target.did} returned no commit CID; retry when the PDS returns a valid commit.`,
+    )
+  }
+  return body.cid
+}
+
+const applyLexiconWrites = async ({
+  target,
+  fetchImpl,
+  accessJwt,
+  changes,
+  swapCommit,
+}) => {
+  const writes = changes.map((change) => ({
+    $type:
+      change.action === 'create'
+        ? 'com.atproto.repo.applyWrites#create'
+        : 'com.atproto.repo.applyWrites#update',
     collection: target.collection,
     rkey: change.id,
-    record,
-    ...(change.swapCid === null ? {} : { swapRecord: change.swapCid }),
-  }
-  const url = new URL('/xrpc/com.atproto.repo.putRecord', target.pds)
+    value: { $type: target.collection, ...change.document },
+  }))
+  const url = new URL('/xrpc/com.atproto.repo.applyWrites', target.pds)
   await requestJson(
     fetchImpl,
     url,
@@ -330,9 +348,13 @@ const putLexiconRecord = async ({ target, fetchImpl, accessJwt, change }) => {
         authorization: `Bearer ${accessJwt}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        repo: target.did,
+        writes,
+        swapCommit,
+      }),
     },
-    `Publishing ${change.id} to ${target.pds}`,
+    `Publishing ${changes.length} ${target.authorityPrefix}* Lexicon record(s) to ${target.pds}`,
   )
 }
 
@@ -367,6 +389,16 @@ const verifyPublishedLexicon = async ({ target, fetchImpl, change }) => {
   }
 }
 
+const verifyOwnedLexicons = async ({ target, fetchImpl, owned }) => {
+  for (const lexicon of owned) {
+    await verifyPublishedLexicon({
+      target,
+      fetchImpl,
+      change: lexicon,
+    })
+  }
+}
+
 const formatPlan = (plan) => {
   const lines = [`Lexicon publish plan (${PUBLISH_TARGET.authorityPrefix}*):`]
   for (const change of plan.create) {
@@ -391,9 +423,11 @@ const formatPlan = (plan) => {
 /**
  * Plan (read-only) or publish the org.hypercerts.view.* Lexicons.
  *
- * publish exits without writing when nothing changed. When there are changes,
- * it verifies the authoritative DNS answer before authenticating, writes
- * creates/updates, and verifies every changed record with getRecord.
+ * publish exits without writing when nothing changed after verifying every
+ * owned record with getRecord. When there are changes, it verifies the
+ * authoritative DNS answer before authenticating, writes creates/updates in one
+ * atomic applyWrites commit guarded by swapCommit, and verifies every owned
+ * record with getRecord.
  */
 export const runPublisher = async ({
   repositoryRoot,
@@ -409,12 +443,16 @@ export const runPublisher = async ({
     )
   }
   if (typeof lookupTxt !== 'function') {
-    throw new Error(
+    throw new TypeError(
       'Publisher requires a TXT lookup function; pass lookupAuthoritativeTxt bound to the zone.',
     )
   }
 
   const owned = await collectOwnedLexicons(repositoryRoot)
+  const expectedCommit =
+    mode === 'publish'
+      ? await getLatestCommit({ target: PUBLISH_TARGET, fetchImpl })
+      : undefined
   const published = await listPublishedLexicons({
     target: PUBLISH_TARGET,
     fetchImpl,
@@ -426,6 +464,13 @@ export const runPublisher = async ({
     left.id.localeCompare(right.id),
   )
   if (changes.length === 0) {
+    if (mode === 'publish') {
+      await verifyOwnedLexicons({
+        target: PUBLISH_TARGET,
+        fetchImpl,
+        owned,
+      })
+    }
     log(
       `No ${PUBLISH_TARGET.authorityPrefix}* Lexicon changes on the network; skipping DNS preflight and publish.`,
     )
@@ -452,21 +497,21 @@ export const runPublisher = async ({
     fetchImpl,
     password,
   })
-  for (const change of changes) {
-    await putLexiconRecord({
-      target: PUBLISH_TARGET,
-      fetchImpl,
-      accessJwt,
-      change,
-    })
+  if (expectedCommit === undefined) {
+    throw new Error('Internal error: missing expected commit for publication.')
   }
-  for (const change of changes) {
-    await verifyPublishedLexicon({
-      target: PUBLISH_TARGET,
-      fetchImpl,
-      change,
-    })
-  }
+  await applyLexiconWrites({
+    target: PUBLISH_TARGET,
+    fetchImpl,
+    accessJwt,
+    changes,
+    swapCommit: expectedCommit,
+  })
+  await verifyOwnedLexicons({
+    target: PUBLISH_TARGET,
+    fetchImpl,
+    owned,
+  })
   log(
     `Published and verified ${changes.length} ${PUBLISH_TARGET.authorityPrefix}* Lexicon record(s) to ${PUBLISH_TARGET.did}.`,
   )
@@ -491,7 +536,14 @@ if (isEntrypoint()) {
       lookupTxt: (name) => lookupAuthoritativeTxt(name, PUBLISH_TARGET.dnsZone),
     })
   } catch (error) {
-    console.error(error.message)
+    const message = error instanceof Error ? error.message : String(error)
+    const safeMessage = Array.from(message, (character) => {
+      const code = character.codePointAt(0) ?? 0
+      return code < 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029
+        ? ' '
+        : character
+    }).join('')
+    console.error(safeMessage)
     process.exitCode = 1
   }
 }

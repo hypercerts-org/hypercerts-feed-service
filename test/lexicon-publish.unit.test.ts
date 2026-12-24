@@ -27,6 +27,11 @@ const parseObject = (source: string): JsonObject => {
   return value
 }
 
+const asJsonObject = (value: unknown): JsonObject => {
+  if (!isJsonObject(value)) throw new Error('Expected a JSON object')
+  return value
+}
+
 const writeJson = async (path: string, value: unknown): Promise<void> => {
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`)
@@ -107,6 +112,7 @@ const createFakePds = ({
 } => {
   const state = new Map<string, FakeRecord>(Object.entries(initial))
   const requests: RecordedRequest[] = []
+  let commitCid = 'bafycommit'
   const jsonResponse = (body: unknown, status = 200): Response =>
     new Response(JSON.stringify(body), {
       status,
@@ -129,6 +135,9 @@ const createFakePds = ({
       body,
     })
 
+    if (url.pathname === '/xrpc/com.atproto.sync.getLatestCommit') {
+      return Promise.resolve(jsonResponse({ cid: commitCid, rev: '3jrev' }))
+    }
     if (url.pathname === '/xrpc/com.atproto.repo.listRecords') {
       return Promise.resolve(
         jsonResponse({
@@ -143,18 +152,31 @@ const createFakePds = ({
     if (url.pathname === '/xrpc/com.atproto.server.createSession') {
       return Promise.resolve(jsonResponse({ accessJwt: 'jwt-token' }))
     }
-    if (url.pathname === '/xrpc/com.atproto.repo.putRecord') {
-      if (body === undefined) throw new Error('Expected putRecord body')
+    if (url.pathname === '/xrpc/com.atproto.repo.applyWrites') {
+      if (body === undefined) throw new Error('Expected applyWrites body')
+      const writes = body.writes
+      if (!Array.isArray(writes)) {
+        throw new Error('Expected writes array in applyWrites body')
+      }
       if (!ignoreWrites) {
-        const rkey = body.rkey
-        const record = body.record
-        if (typeof rkey !== 'string' || !isJsonObject(record)) {
-          throw new Error('Expected rkey and record in putRecord body')
+        for (const write of writes) {
+          if (!isJsonObject(write)) {
+            throw new Error('Expected write object in applyWrites body')
+          }
+          const rkey = write.rkey
+          const record = write.value
+          if (typeof rkey !== 'string' || !isJsonObject(record)) {
+            throw new Error('Expected rkey and value in applyWrites entry')
+          }
+          state.set(rkey, { cid: 'bafypublished', value: record })
         }
-        state.set(rkey, { cid: 'bafypublished', value: record })
+        commitCid = 'bafynext'
       }
       return Promise.resolve(
-        jsonResponse({ uri: 'at://published', cid: 'bafypublished' }),
+        jsonResponse({
+          commit: { cid: commitCid, rev: '3jnext' },
+          results: [],
+        }),
       )
     }
     if (url.pathname === '/xrpc/com.atproto.repo.getRecord') {
@@ -337,11 +359,51 @@ describe('view Lexicon publisher', () => {
       expect(plan.update).toEqual([])
       expect(lookupCalls).toBe(0)
       expect(fake.requests.map((request) => request.path)).toEqual([
+        '/xrpc/com.atproto.sync.getLatestCommit',
         '/xrpc/com.atproto.repo.listRecords',
+        '/xrpc/com.atproto.repo.getRecord',
+        '/xrpc/com.atproto.repo.getRecord',
       ])
+      expect(
+        fake.requests.filter(
+          (request) =>
+            request.path === '/xrpc/com.atproto.server.createSession' ||
+            request.path === '/xrpc/com.atproto.repo.applyWrites',
+        ),
+      ).toEqual([])
       expect(logLines.at(-1)).toContain(
         `No ${PUBLISH_TARGET.authorityPrefix}* Lexicon changes`,
       )
+    })
+  })
+
+  it('verifies all owned records on a no-op publish rerun', async () => {
+    await withFixture(async (root, documents) => {
+      const initial: Record<string, FakeRecord> = {}
+      for (const [id, document] of documents) {
+        // Listing comparison strips $type, but getRecord verification must
+        // still catch a missing type on a rerun.
+        initial[id] = { cid: `bafy${id}`, value: document }
+      }
+      const fake = createFakePds({ initial })
+      let lookupCalls = 0
+
+      await expect(
+        runPublisher({
+          repositoryRoot: root,
+          mode: 'publish',
+          env: {},
+          fetchImpl: fake.fetchImpl,
+          lookupTxt: () => {
+            lookupCalls += 1
+            return validTxt()
+          },
+          log: () => undefined,
+        }),
+      ).rejects.toThrow(
+        /Published org\.hypercerts\.view\.certifiedNetwork verification failed: record \$type is undefined/,
+      )
+      expect(lookupCalls).toBe(0)
     })
   })
 
@@ -363,6 +425,7 @@ describe('view Lexicon publisher', () => {
       )
 
       expect(fake.requests.map((request) => request.path)).toEqual([
+        '/xrpc/com.atproto.sync.getLatestCommit',
         '/xrpc/com.atproto.repo.listRecords',
       ])
     })
@@ -385,6 +448,7 @@ describe('view Lexicon publisher', () => {
         /Missing HYPERCERTS_VIEW_LEXICON_APP_PASSWORD; nothing was published/,
       )
       expect(fake.requests.map((request) => request.path)).toEqual([
+        '/xrpc/com.atproto.sync.getLatestCommit',
         '/xrpc/com.atproto.repo.listRecords',
       ])
     })
@@ -415,23 +479,32 @@ describe('view Lexicon publisher', () => {
         identifier: PUBLISH_TARGET.did,
         password: 'app-password',
       })
-      const puts = fake.requests.filter(
-        (request) => request.path === '/xrpc/com.atproto.repo.putRecord',
+      const batches = fake.requests.filter(
+        (request) => request.path === '/xrpc/com.atproto.repo.applyWrites',
       )
-      expect(puts).toHaveLength(2)
-      for (const put of puts) {
-        expect(put.authorization).toBe('Bearer jwt-token')
-        expect(put.body).toMatchObject({
-          repo: PUBLISH_TARGET.did,
+      expect(batches).toHaveLength(1)
+      const batch = batches[0]
+      expect(batch?.authorization).toBe('Bearer jwt-token')
+      expect(batch?.body).toMatchObject({
+        repo: PUBLISH_TARGET.did,
+        swapCommit: 'bafycommit',
+      })
+      const writes = batch?.body?.writes
+      if (!Array.isArray(writes)) throw new Error('Expected writes array')
+      const writeObjects = writes.map((write) => asJsonObject(write))
+      expect(writeObjects).toHaveLength(2)
+      for (const write of writeObjects) {
+        expect(write).toMatchObject({
+          $type: 'com.atproto.repo.applyWrites#create',
           collection: 'com.atproto.lexicon.schema',
         })
-        expect(put.body?.record).toMatchObject({
+        expect(write).not.toHaveProperty('swapRecord')
+        expect(write.value).toMatchObject({
           $type: 'com.atproto.lexicon.schema',
           lexicon: 1,
         })
-        expect(put.body).not.toHaveProperty('swapRecord')
       }
-      expect(puts.map((put) => put.body?.rkey)).toEqual([
+      expect(writeObjects.map((write) => write.rkey)).toEqual([
         'org.hypercerts.view.certifiedNetwork',
         'org.hypercerts.view.defs',
       ])
@@ -446,7 +519,7 @@ describe('view Lexicon publisher', () => {
     })
   })
 
-  it('updates changed Lexicons with the existing CID as swapRecord', async () => {
+  it('updates changed Lexicons in one swapCommit batch and verifies all records', async () => {
     await withFixture(async (root, documents) => {
       const sharedDocument = documents.get('org.hypercerts.view.defs')
       if (sharedDocument === undefined) throw new Error('Missing fixture')
@@ -477,16 +550,29 @@ describe('view Lexicon publisher', () => {
         log: () => undefined,
       })
 
-      const puts = fake.requests.filter(
-        (request) => request.path === '/xrpc/com.atproto.repo.putRecord',
+      const batches = fake.requests.filter(
+        (request) => request.path === '/xrpc/com.atproto.repo.applyWrites',
       )
-      expect(puts).toHaveLength(1)
-      expect(puts[0]?.body?.rkey).toBe('org.hypercerts.view.defs')
-      expect(puts[0]?.body?.swapRecord).toBe('bafyold')
-      expect(puts[0]?.body?.record).toMatchObject({
-        $type: 'com.atproto.lexicon.schema',
-        description: 'Shared view defs.',
+      expect(batches).toHaveLength(1)
+      expect(batches[0]?.body?.swapCommit).toBe('bafycommit')
+      const writes = batches[0]?.body?.writes
+      if (!Array.isArray(writes)) throw new Error('Expected writes array')
+      const writeObjects = writes.map((write) => asJsonObject(write))
+      expect(writeObjects).toHaveLength(1)
+      expect(writeObjects[0]).toMatchObject({
+        $type: 'com.atproto.repo.applyWrites#update',
+        collection: 'com.atproto.lexicon.schema',
+        rkey: 'org.hypercerts.view.defs',
+        value: {
+          $type: 'com.atproto.lexicon.schema',
+          description: 'Shared view defs.',
+        },
       })
+      expect(
+        fake.requests.filter(
+          (request) => request.path === '/xrpc/com.atproto.repo.getRecord',
+        ),
+      ).toHaveLength(2)
     })
   })
 

@@ -130,14 +130,24 @@ describe('release workflow', () => {
     expect(releaseWorkflow).not.toMatch(/^\s+run: npm publish/m)
   })
 
-  test('publishes org.hypercerts.view.* Lexicons only for unreleased versions, before tagging', () => {
+  test('publishes org.hypercerts.view.* Lexicons only for unreleased fresh versions, before tagging', () => {
     expect(releaseWorkflow).toContain('environment: release')
+    expect(releaseWorkflow).toContain('group: release-publish')
+    expect(releaseWorkflow).toContain('fetch-tags: true')
     expect(releaseWorkflow).not.toContain('npm run lint:config')
+    const freshnessStep = workflowStep(
+      releaseWorkflow,
+      'Check Lexicon publication freshness',
+    )
+    expect(freshnessStep).toContain('id: lexicon-freshness')
+    expect(freshnessStep).toContain('git tag --list')
+    expect(freshnessStep).toContain("echo 'fresh=false'")
+    expect(freshnessStep).toContain("echo 'fresh=true'")
     expect(
       workflowStep(releaseWorkflow, 'Publish org.hypercerts.view.* Lexicons'),
     ).toBe(`      - name: Publish org.hypercerts.view.* Lexicons
-        # Skipped for released versions so a re-run cannot overwrite newer records.
-        if: steps.preflight.outputs.publish == 'true'
+        # Skipped for released versions or when a newer release tag exists.
+        if: steps.preflight.outputs.publish == 'true' && steps.lexicon-freshness.outputs.fresh == 'true'
         env:
           HYPERCERTS_VIEW_LEXICON_APP_PASSWORD: \${{ secrets.HYPERCERTS_VIEW_LEXICON_APP_PASSWORD }}
         run: node scripts/publish-lexicons.mjs publish
@@ -147,6 +157,7 @@ describe('release workflow', () => {
     const positions = [
       'run: npm run build',
       'name: Check existing tag and GitHub Release',
+      'name: Check Lexicon publication freshness',
       'name: Publish org.hypercerts.view.* Lexicons',
       'name: Create tag and GitHub Release',
     ].map((marker) => releaseWorkflow.indexOf(marker))

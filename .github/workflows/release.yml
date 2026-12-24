@@ -88,6 +88,9 @@ jobs:
       github.event.pull_request.head.ref == 'changeset-release/main'
     runs-on: ubuntu-latest
     environment: release
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     services:
@@ -112,6 +115,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
       - name: Verify release commit
@@ -217,9 +221,23 @@ jobs:
               ;;
           esac
 
+      - name: Check Lexicon publication freshness
+        id: lexicon-freshness
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          current="v$(node --print "require('./package.json').version")"
+          latest="$(git tag --list 'v*' | sort -V | tail -n 1)"
+          if [ -n "$latest" ] && [ "$latest" != "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n 1)" != "$current" ]; then
+            echo "::notice::Skipping org.hypercerts.view.* Lexicon publication: newer release tag ${latest} already exists."
+            echo 'fresh=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'fresh=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish org.hypercerts.view.* Lexicons
-        # Skipped for released versions so a re-run cannot overwrite newer records.
-        if: steps.preflight.outputs.publish == 'true'
+        # Skipped for released versions or when a newer release tag exists.
+        if: steps.preflight.outputs.publish == 'true' && steps.lexicon-freshness.outputs.fresh == 'true'
         env:
           HYPERCERTS_VIEW_LEXICON_APP_PASSWORD: ${{ secrets.HYPERCERTS_VIEW_LEXICON_APP_PASSWORD }}
         run: node scripts/publish-lexicons.mjs publish
