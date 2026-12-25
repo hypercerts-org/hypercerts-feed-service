@@ -8,21 +8,13 @@ import {
 } from '@atproto/lex-server'
 import { createDidResolver } from '@atproto-labs/did-resolver'
 import { createSafeFetch } from '@atproto-labs/fetch-node'
-import type { DidString } from '@atproto/syntax'
-
 import type { Config } from '../config.js'
 
 export type OptionalServiceAuth = LexRouterAuth<
   ServiceAuthCredentials | undefined
 >
 
-type OptionalServiceAuthOptions = Omit<
-  ServiceAuthOptions,
-  'unique' | 'audience'
-> & {
-  readonly audience: DidString
-  readonly legacyAudiences?: readonly DidString[]
-}
+type OptionalServiceAuthOptions = Omit<ServiceAuthOptions, 'unique'>
 const MAX_REPLAY_ENTRIES = 4_096
 const MAX_REPLAY_ENTRIES_PER_ISSUER = 512
 const authChallenge = {
@@ -35,11 +27,6 @@ const replayChallenge = {
   Bearer: { error: 'NonceNotUnique' },
 } as const
 const textEncoder = new TextEncoder()
-
-const isInvalidAudienceError = (error: unknown): error is LexServerAuthError =>
-  error instanceof LexServerAuthError &&
-  error.body.error === 'AuthenticationRequired' &&
-  error.message === 'Invalid audience'
 
 const expiredTokenError = (): LexServerAuthError =>
   new LexServerAuthError('AuthenticationRequired', 'JWT token expired', {
@@ -224,20 +211,13 @@ const createReplayProtector = (): ReplayProtector => {
 export const createOptionalServiceAuth = (
   options: OptionalServiceAuthOptions,
 ): OptionalServiceAuth => {
-  const { audience, legacyAudiences = [], ...serviceAuthOptions } = options
-  const acceptedAudiences = [
-    ...new Set<DidString>([audience, ...legacyAudiences]),
-  ]
   // The upstream callback checks a non-canonical nonce before signature
   // verification. Keep it side-effect-free; canonical jti state is recorded
   // only after the built-in verifier and the exact endpoint check succeed.
-  const verifiers = acceptedAudiences.map((acceptedAudience) =>
-    serviceAuth({
-      ...serviceAuthOptions,
-      audience: acceptedAudience,
-      unique: () => Promise.resolve(true),
-    }),
-  )
+  const verify = serviceAuth({
+    ...options,
+    unique: () => Promise.resolve(true),
+  })
   const replayProtector = createReplayProtector()
 
   return async (context) => {
@@ -245,25 +225,7 @@ export const createOptionalServiceAuth = (
       return undefined
     }
 
-    let credentials: ServiceAuthCredentials | undefined
-    let audienceError: LexServerAuthError | undefined
-    for (const verify of verifiers) {
-      try {
-        credentials = await verify(context)
-        break
-      } catch (error) {
-        if (!isInvalidAudienceError(error)) throw error
-        audienceError = error
-      }
-    }
-    if (credentials === undefined) {
-      throw (
-        audienceError ??
-        new LexServerAuthError('AuthenticationRequired', 'Invalid audience', {
-          Bearer: { error: 'InvalidAudience' },
-        })
-      )
-    }
+    const credentials = await verify(context)
     assertEndpointBinding(credentials.jwt.payload, context.method.nsid)
 
     const payload = credentials.jwt.payload as VerifiedServiceAuthPayload
@@ -277,10 +239,7 @@ export const createOptionalServiceAuth = (
 export const createConfiguredServiceAuth = (
   config: Pick<
     Config,
-    | 'serviceDid'
-    | 'serviceLegacyAudiences'
-    | 'serviceAuthMaxAgeSeconds'
-    | 'didResolutionTimeoutMs'
+    'serviceDid' | 'serviceAuthMaxAgeSeconds' | 'didResolutionTimeoutMs'
   >,
 ): OptionalServiceAuth => {
   const didResolver = createDidResolver({
@@ -301,7 +260,6 @@ export const createConfiguredServiceAuth = (
   // Keep the bare-DID audience until upstream can accept both forms explicitly.
   return createOptionalServiceAuth({
     audience: config.serviceDid,
-    legacyAudiences: config.serviceLegacyAudiences,
     maxAge: config.serviceAuthMaxAgeSeconds,
     didResolver,
   })

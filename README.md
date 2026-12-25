@@ -45,7 +45,7 @@ Both view POST procedures require a top-level `viewerDid` for anonymous requests
 
 `getFeed` returns flat `itemView`/`groupView` rows plus page-level `actors` and `records`. Grouped rows cap `actors`/`subjects` at 10 distinct refs while keeping the exact `count`. Record views include `recordViewBasic`, `activityRecordView`, `collectionRecordView`, and `updateRecordView`; `following-activity` emits the shared `org.hypercerts.view.defs#engagementView` with current like, repost, and direct-reply counts from HappyView's `happyview_record_refs`. `getFeedSkeleton` returns the same rows and cursor without hydration. View `avatar`/`image` fields stay source refs; optional `avatarUrl`/`imageUrl` carry opaque display URLs built from the `VIEW_IMAGE_URLS` templates (see [docs/operations.md](docs/operations.md)). Full request rules, shapes, selection, grouping, caps, fallback behavior, and errors: [docs/api.md](docs/api.md).
 
-The legacy `org.hypercerts.feed.*` procedures and experimental MaEarth Following feed were removed; clients must use the view procedures above. Deployments that still receive service-auth tokens addressed to a previous service DID can list those audiences in `SERVICE_LEGACY_AUDIENCES` during migration; see [docs/operations.md](docs/operations.md).
+The legacy `org.hypercerts.feed.*` procedures and experimental MaEarth Following feed were removed; clients must use the view procedures above.
 
 ## Running it
 

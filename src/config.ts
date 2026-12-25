@@ -31,8 +31,6 @@ export interface Config {
   readonly gracefulShutdownMs: number
   /** DID of this service; required as the service-auth JWT audience. */
   readonly serviceDid: DidString
-  /** Additional legacy DIDs accepted as service-auth JWT audiences. */
-  readonly serviceLegacyAudiences: readonly DidString[]
   /** Maximum accepted age of a service-auth JWT, in seconds. */
   readonly serviceAuthMaxAgeSeconds: number
   /** Maximum time allowed for one DID document resolution. */
@@ -120,18 +118,6 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     )
   }
 
-  const serviceLegacyAudiences: DidString[] = []
-  for (const raw of (env.SERVICE_LEGACY_AUDIENCES ?? '').split(',')) {
-    const did = raw.trim()
-    if (did === '') continue
-    if (!isValidDid(did)) {
-      throw new Error(
-        `SERVICE_LEGACY_AUDIENCES contains invalid DID ${JSON.stringify(did)}; set it to a comma-separated list of valid DIDs, or leave it empty to accept only SERVICE_DID as the service-auth audience.`,
-      )
-    }
-    if (!serviceLegacyAudiences.includes(did)) serviceLegacyAudiences.push(did)
-  }
-
   const trustedQualityLabelerDids = [
     ...new Set(
       (env.TRUSTED_QUALITY_LABELER_DIDS ?? '')
@@ -161,7 +147,6 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     host: env.HOST === undefined || env.HOST === '' ? '0.0.0.0' : env.HOST,
     port,
     serviceDid,
-    serviceLegacyAudiences,
     serviceAuthMaxAgeSeconds: integerEnv(
       env,
       'SERVICE_AUTH_MAX_AGE_SECONDS',

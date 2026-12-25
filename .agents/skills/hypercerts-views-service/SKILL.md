@@ -101,7 +101,7 @@ curl -sS https://views.hypercerts.dev/xrpc/org.hypercerts.view.getFeed \
 
 Both view POST procedures use the same optional AT Protocol service-auth verifier and process-local `jti` replay protection. Send `Authorization: Bearer <AT Protocol service JWT>`:
 
-- `aud` is the service's DID (or a legacy audience DID configured for migration on that deployment).
+- `aud` is the service's DID.
 - `lxm` is the exact endpoint NSID (`org.hypercerts.view.getFeed` or `org.hypercerts.view.getFeedSkeleton`).
 - `jti` is unique for each request, because each token works only once.
 
