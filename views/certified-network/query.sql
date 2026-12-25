@@ -12,6 +12,10 @@ timestamp_patterns AS NOT MATERIALIZED (
     'createdAt'::text AS created_at_key,
     'allowedIssuers'::text AS allowed_issuers_key,
     'response'::text AS response_key,
+    'badge'::text AS badge_key,
+    'badgeAward'::text AS badge_award_key,
+    'itemIdentifier'::text AS item_identifier_key,
+    'cid'::text AS cid_key,
     'jsonb'::text AS jsonb_type,
     'string'::text AS string_type,
     'array'::text AS array_type,
@@ -65,9 +69,15 @@ valid_endorsement_awards AS NOT MATERIALIZED (
     END AS value
   ) AS award_json
   JOIN happyview_records AS definition
-    -- Match the exact definition version referenced by the award.
-    ON definition.uri = award_json.value->'badge'->>'uri'
-   AND definition.cid = award_json.value->'badge'->>'cid'
+    -- A valid strong reference carries a URI and a present, bounded non-empty
+    -- CID string. HappyView stores only the current definition at this URI,
+    -- so match by URI and never compare that CID with definition.cid; later
+    -- definition edits keep the endorsement and the current badgeType and
+    -- allowedIssuers apply.
+    ON definition.uri = award_json.value->timestamp_pattern.badge_key->>'uri'
+   AND jsonb_typeof(award_json.value->timestamp_pattern.badge_key->timestamp_pattern.cid_key) = timestamp_pattern.string_type
+   AND char_length(award_json.value->timestamp_pattern.badge_key->>timestamp_pattern.cid_key) <= 512
+   AND award_json.value->timestamp_pattern.badge_key->>timestamp_pattern.cid_key <> ''
    AND definition.collection = 'app.certified.badge.definition'
   CROSS JOIN LATERAL (
     SELECT CASE
@@ -151,8 +161,14 @@ valid_endorsement_awards AS NOT MATERIALIZED (
         ) AS response_time
         WHERE response.collection = 'app.certified.badge.response'
           AND response.did = award_json.value->timestamp_pattern.subject_key->>'did'
-          AND response_json.value->'badgeAward'->>'uri' = award.uri
-          AND response_json.value->'badgeAward'->>'cid' = award.cid
+          -- A valid strong reference still requires a present, non-empty CID
+          -- string. HappyView stores only the current award at this URI, so
+          -- match the response by URI; award edits can leave its stored
+          -- badgeAward CID stale.
+          AND response_json.value->timestamp_pattern.badge_award_key->>'uri' = award.uri
+          AND jsonb_typeof(response_json.value->timestamp_pattern.badge_award_key->timestamp_pattern.cid_key) = timestamp_pattern.string_type
+          AND char_length(response_json.value->timestamp_pattern.badge_award_key->>timestamp_pattern.cid_key) <= 512
+          AND response_json.value->timestamp_pattern.badge_award_key->>timestamp_pattern.cid_key <> ''
           AND response_json.value->>timestamp_pattern.response_key IS NOT NULL
           AND response_json.value->>timestamp_pattern.response_key <> ''
           AND response_time.effective_at IS NOT NULL
@@ -306,8 +322,14 @@ project_pairs AS (
     END
   ) WITH ORDINALITY AS item(value, ordinality)
   JOIN happyview_records AS activity
-    ON activity.uri = item.value->'itemIdentifier'->>'uri'
-   AND activity.cid = item.value->'itemIdentifier'->>'cid'
+    -- A valid strong reference still requires a present, non-empty CID string.
+    -- HappyView stores only the current activity at this URI, so match by URI
+    -- and never compare that CID with activity.cid; later activity edits keep
+    -- the pairing, and activity.cid below remains the current CID for output.
+    ON activity.uri = item.value->timestamp_pattern.item_identifier_key->>'uri'
+   AND jsonb_typeof(item.value->timestamp_pattern.item_identifier_key->timestamp_pattern.cid_key) = timestamp_pattern.string_type
+   AND char_length(item.value->timestamp_pattern.item_identifier_key->>timestamp_pattern.cid_key) <= 512
+   AND item.value->timestamp_pattern.item_identifier_key->>timestamp_pattern.cid_key <> ''
    AND activity.collection = timestamp_pattern.activity_nsid
    AND activity.did = collection_record.did
   CROSS JOIN LATERAL (
@@ -445,7 +467,6 @@ eligible_records AS (
         SELECT 1
         FROM valid_endorsement_awards AS award
         WHERE award.uri = source.uri
-          AND award.cid = source.cid
       )
     )
 ),
@@ -538,7 +559,6 @@ classified_events AS (
   LEFT JOIN valid_endorsement_awards AS award
     ON source.collection = timestamp_pattern.award_nsid
    AND award.uri = source.uri
-   AND award.cid = source.cid
   LEFT JOIN project_pair_subjects AS pair
     ON source.collection = timestamp_pattern.collection_nsid
    AND pair.collection_uri = source.uri

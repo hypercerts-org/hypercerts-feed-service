@@ -114,6 +114,7 @@ Public errors never show SQL, database credentials, table contents, internal cau
 - The base scope always comes from the viewer's current `app.certified.graph.follow` records. The service ignores malformed follow subjects.
 - `trustedEvaluators` adds the subjects of every current, active endorsement award from each evaluator.
 - An endorsement definition with no `allowedIssuers` allows any issuer. When it is present, only its listed issuer DIDs qualify. An empty or malformed value allows no issuers.
+- Endorsement awards, their definitions, and responses are matched by URI only. Strong references must still carry a URI and a present, non-empty CID string of at most 512 characters; the stored CID is not compared because HappyView stores only the current record at each URI, so an edited definition or award still applies and the current definition and award rows control the result.
 - The service removes the viewer. It does not query actor status; only the current follow, award, and feed records present in HappyView affect selection.
 - `params.organizationQuality` sets the quality policy: `{ "allowed": [...], "includeUnrated": true | false }`, both required. `allowed` takes up to 8 labels; known values are `high-quality`, `standard`, `draft` and `likely-test`. `includeUnrated` decides whether organizations with no active trusted label qualify. Omit the object to apply no quality filter.
 - The organization-quality rules run against the final combined author list before event selection. Only exact `app.certified.actor.organization/self` records count as organizations.
@@ -132,7 +133,7 @@ update.create
 endorsement.award
 ```
 
-Project and activity records are combined before kind filtering and pagination. After a collection is returned as `project.created_with_cert`, its paired activity cannot appear on a later page.
+Project and activity records are combined before kind filtering and pagination. After a collection is returned as `project.created_with_cert`, its paired activity cannot appear on a later page. A collection's `items[].itemIdentifier` must be a valid strong reference (URI plus a present, non-empty CID string of at most 512 characters), but it matches its activity by URI only: an activity edited after the item was written still pairs. Legacy `project.created_with_cert` responses stay URI-only and add no activity CID; the `certified-network` view feed's `project-with-cert` subject ref uses the current activity CID.
 
 ## Ordering and pagination
 
@@ -288,7 +289,7 @@ The planner decides the physical plan. There is **no `EXPLAIN (ANALYZE, BUFFERS)
 
 ## View feeds (`org.hypercerts.view.*`)
 
-The view procedures serve the typed view contract over the same current HappyView state. They do not change the legacy `org.hypercerts.feed.*` procedures, which keep their existing request, response, and selection behavior. The shared `org.hypercerts.view.*` Lexicons are published when the views service goes live, with no beta namespace.
+The view procedures serve the typed view contract over the same current HappyView state. They do not change the legacy `org.hypercerts.feed.*` procedures, which keep their existing request, response, and selection behavior. The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow, with no beta namespace; see [docs/RELEASING.md](RELEASING.md#publishing-orghypercertsview-lexicons).
 
 ```text
 POST /xrpc/org.hypercerts.view.getFeedSkeleton
@@ -395,7 +396,7 @@ Both POST procedures accept the same top-level wrapper:
 }
 ```
 
-- `uri` is required; `cid` and the three counts are optional non-negative integers. A successful count batch returns an explicit count for every requested URI, using `0` only when no current refs match, and omits an individual count only when that count is unavailable (for example an invalid count value). Counts appear only in this shared view when a feed configures it; `itemView`, `recordRef`, and the other shared record views never carry counts, and there is no request flag to toggle counts.
+- `uri` is required; `cid` is an optional CID string (format `cid`) and `likeCount`, `repostCount`, and `replyCount` are optional non-negative integers. A successful count batch returns an explicit count for every requested URI, using `0` only when no current refs match, and omits an individual count only when that count is unavailable (for example an invalid count value). Counts appear only in this shared view when a feed configures it; `itemView`, `recordRef`, and the other shared record views never carry counts, and there is no request flag to toggle counts.
 - Counts are current HappyView state at response time, not a snapshot or history. They are only as complete as HappyView's `happyview_record_refs` projection: a source record whose refs were not written is not counted, and the service performs no ingestion or backfill.
 - `likeCount` is the number of distinct source accounts with a current `app.certified.feed.like` record whose JSON `subject.uri` equals the target URI. `repostCount` is the number of distinct source accounts with a current `app.certified.feed.repost` record whose JSON `subject.uri` equals the target URI. Unrelated refs such as `via` targets do not count.
 - `replyCount` is the number of current direct comment records: `org.hypercerts.context.attachment` records whose JSON `contentType` is `"comment"` and whose `subjects` array contains an object whose `uri` equals the target URI. Every matching comment record counts, not distinct authors, so two comments from the same author count twice; a comment listing the target twice counts once. Replies to replies list the parent comment URI in `subjects`, not the original URI, so they do not inflate the original's count.

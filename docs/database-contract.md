@@ -56,7 +56,7 @@ Before configuring `DATABASE_URL`, verify using that login that it can connect, 
 
 ## Feed records and identity
 
-Feed selection reads current rows from `happyview_records`. The service does not query PDS, AppView, HappyView APIs, or actor-status tables. A missing source row produces no feed event; there is no history or snapshot guarantee across requests.
+Feed selection reads current rows from `happyview_records`. The service does not query PDS, AppView, HappyView APIs, or actor-status tables. A missing source row produces no feed event; there is no history or snapshot guarantee across requests. Because rows are keyed by URI and hold only the current version of each record, strong references from other records match by URI. A strong reference must still carry a URI and a present, non-empty CID string of at most 512 characters; its stored CID is not compared with the current row, so it can be stale after an edit.
 
 The supported source collections are listed below. `app.certified.graph.entityFollow` and `app.certified.feed.repost` are read only by the experimental MaEarth feed (see [the MaEarth section of the API reference](api.md#maearth-following-feed-experimental)). MaEarth also reads `app.certified.graph.follow`, `org.hypercerts.context.attachment` and `org.hypercerts.collection`, which the Hypercerts feed uses too; the remaining collections serve only the Hypercerts feed.
 
@@ -90,7 +90,7 @@ The statement performs these steps:
 4. Identify organizations by the exact current `app.certified.actor.organization/self` URI and collection.
 5. Apply the optional trusted quality-label policy to the complete resolved scope.
 6. Materialize that full scope for project pairing and event selection.
-7. Pair collections with their exact activity strong references before kind filtering and pagination.
+7. Pair collections with their referenced activities by URI before kind filtering and pagination.
 8. Select eligible current records, classify them, apply the kind filter and keyset cursor, and order by effective timestamp descending then URI descending.
 9. Select `limit + 1` metadata rows. For hydrated mode only, join those page rows back to `happyview_records` by exact URI, CID, and collection to obtain source JSON.
 
@@ -161,11 +161,11 @@ Pagination is deterministic for each query but does not create a snapshot across
 
 ## Project pairing
 
-A collection and activity produce one `project.created_with_cert` event only when they have the same DID, the collection item contains the exact activity URI and CID, and their effective timestamps differ by strictly less than 60 seconds. Pairing is computed before kind filtering or pagination; paired activities remain suppressed on later pages.
+A collection and activity produce one `project.created_with_cert` event only when they have the same DID, the collection item is a valid strong reference (URI plus a present, non-empty CID string of at most 512 characters) whose URI resolves to the current activity, and their effective timestamps differ by strictly less than 60 seconds. HappyView stores only the current activity at each URI, so the reference's CID is not compared with the activity row; an activity edited after the item was written still pairs. Legacy `project.created_with_cert` emits no paired-activity CID; the `certified-network` view feed's `project-with-cert` subject ref uses the current activity row's CID. Pairing is computed before kind filtering or pagination; paired activities remain suppressed on later pages.
 
 ## Endorsement selection
 
-Evaluator expansion and visible endorsement events share one SQL rule. An award must have an account subject typed as `app.certified.defs#did`, a valid subject DID, and a non-self issuer. Its badge strong reference must match the current definition URI and CID, and the definition must be an endorsement. If `allowedIssuers` is present, it must be an array containing the exact issuer DID; malformed values fail closed. The latest non-empty subject-authored response for the exact award URI and CID controls activity; only `rejected` deactivates it, and no response leaves it active. Record-target awards do not expand or expose an account endorsement. The service does not use derived endorsement adjacency data.
+Evaluator expansion and visible endorsement events share one SQL rule. An award must have an account subject typed as `app.certified.defs#did`, a valid subject DID, and a non-self issuer. Its badge strong reference must carry a URI and a present, non-empty CID string of at most 512 characters and match the current definition URI; the definition must be an endorsement. HappyView stores only the current definition at that URI, so the reference's CID is not compared with the definition row; the current definition's `badgeType` and `allowedIssuers` apply. If `allowedIssuers` is present, it must be an array containing the exact issuer DID; malformed values fail closed. The latest non-empty subject-authored response whose `badgeAward` strong reference carries a URI and a present, non-empty CID string of at most 512 characters and matches the award URI controls activity. The CID is not compared because an award edit can leave the response's stored CID stale; only `rejected` deactivates it, and no response leaves it active. Record-target awards do not expand or expose an account endorsement. The service does not use derived endorsement adjacency data.
 
 ## Schema preflight and integration tests
 
