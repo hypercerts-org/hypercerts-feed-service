@@ -7,7 +7,7 @@ import {
   type ServiceAuthOptions,
 } from '@atproto/lex-server'
 import { createDidResolver } from '@atproto-labs/did-resolver'
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import { createSafeFetch } from '@atproto-labs/fetch-node'
 import type { Config } from '../config.js'
 
 export type OptionalServiceAuth = LexRouterAuth<
@@ -244,7 +244,7 @@ export const createConfiguredServiceAuth = (
 ): OptionalServiceAuth => {
   const didResolver = createDidResolver({
     allowHttp: false,
-    fetch: safeFetchWrap({
+    fetch: createSafeFetch({
       responseMaxSize: 128 * 1024,
       ssrfProtection: true,
       allowHttp: false,
