@@ -18,7 +18,7 @@ The former legacy `org.hypercerts.feed.getFeed` and `org.hypercerts.feed.getFeed
 
 Both view POST procedures accept an optional AT Protocol service-auth `Authorization: Bearer <service-auth-jwt>` header:
 
-- `aud` must be the bare `SERVICE_DID` configured on the service, or a bare DID explicitly listed in `SERVICE_LEGACY_AUDIENCES` for migration. Other audiences return `401 AuthenticationRequired` with `Invalid audience`.
+- `aud` must be the bare `SERVICE_DID` configured on the service. Other audiences return `401 AuthenticationRequired` with `Invalid audience`.
 - `lxm` must be the exact endpoint NSID: `org.hypercerts.view.getFeed` or `org.hypercerts.view.getFeedSkeleton`.
 - The signature and issuer's `#atproto` signing key are verified against the issuer's DID document. DID documents are resolved over bounded HTTPS-only requests with direct public-address pinning; `did:web` redirects and private, loopback, link-local, reserved, and special-use destinations are rejected.
 - `jti` must be a signed, non-empty string no larger than 256 UTF-8 bytes, and is checked after signature, audience, expiry, and exact endpoint verification.

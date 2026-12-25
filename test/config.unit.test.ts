@@ -24,28 +24,6 @@ describe('loadConfig', () => {
     expect(config.trustedQualityLabelerDids).toEqual([
       'did:plc:ar7c4by46qjdydhdevvrndac',
     ])
-    expect(config.serviceLegacyAudiences).toEqual([])
-  })
-
-  it('loads deduplicated legacy service audiences and rejects invalid DIDs', () => {
-    const legacy = 'did:web:legacy.example'
-    const config = loadConfig({
-      ...validEnvironment,
-      SERVICE_LEGACY_AUDIENCES: ` ${legacy}, ,did:web:other.example,${legacy}`,
-    })
-
-    expect(config.serviceLegacyAudiences).toEqual([
-      legacy,
-      'did:web:other.example',
-    ])
-    expect(() =>
-      loadConfig({
-        ...validEnvironment,
-        SERVICE_LEGACY_AUDIENCES: 'not-a-did',
-      }),
-    ).toThrow(
-      'SERVICE_LEGACY_AUDIENCES contains invalid DID "not-a-did"; set it to a comma-separated list of valid DIDs',
-    )
   })
 
   it('loads configured metrics listener settings', () => {
