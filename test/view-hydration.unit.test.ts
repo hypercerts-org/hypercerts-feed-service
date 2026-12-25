@@ -3,6 +3,10 @@ import type { QueryResultRow } from 'pg'
 import pino from 'pino'
 import { describe, expect, it, vi } from 'vitest'
 
+import {
+  isMeaningfulCertifiedProfile,
+  validateCertifiedProfile,
+} from '../src/hydration/validation.js'
 import { buildActorViewBasic } from '../src/views/actor-views.js'
 import { DEFAULT_VIEW_IMAGE_URLS } from '../src/views/image-urls.js'
 import {
@@ -336,6 +340,105 @@ describe('actor views', () => {
         imageUrls,
       ),
     ).toEqual({ did: actorDid, isOrganization: false })
+  })
+})
+
+describe('Certified profile trust boundary', () => {
+  const viewFor = (overrides: JsonObject) =>
+    buildActorViewBasic(
+      actorDid,
+      {
+        did: actorDid,
+        isOrganization: false,
+        certifiedProfile: {
+          $type: 'app.certified.actor.profile',
+          createdAt,
+          displayName: 'Alice',
+          ...overrides,
+        },
+      },
+      imageUrls,
+    )
+  const avatar = (blob: JsonObject) => ({
+    $type: 'org.hypercerts.defs#smallImage',
+    image: blobJson(blob),
+  })
+
+  it.each([
+    ['a missing createdAt', { createdAt: null }],
+    [
+      'an invalid avatar URI',
+      { avatar: { $type: 'org.hypercerts.defs#uri', uri: 'not a URI' } },
+    ],
+    ['an invalid avatar CID', { avatar: avatar({ ref: { $link: 'no' } }) }],
+    ['a negative avatar size', { avatar: avatar({ size: -1 }) }],
+    ['a fractional avatar size', { avatar: avatar({ size: 1.5 }) }],
+    ['an oversized avatar', { avatar: avatar({ size: 5_242_881 }) }],
+    [
+      'an oversized banner',
+      {
+        banner: {
+          $type: 'org.hypercerts.defs#largeImage',
+          image: blobJson({ size: 10_485_761 }),
+        },
+      },
+    ],
+  ] satisfies [string, JsonObject][])(
+    'exposes no profile field from a profile with %s',
+    (_label, overrides) => {
+      expect(viewFor(overrides)).toEqual({
+        did: actorDid,
+        isOrganization: false,
+      })
+    },
+  )
+
+  it('keeps the name when the avatar is an unknown future variant', () => {
+    expect(
+      viewFor({ avatar: { $type: 'example.future#image', value: 'x' } }),
+    ).toEqual({ did: actorDid, isOrganization: false, displayName: 'Alice' })
+  })
+
+  it('validates profiles before treating supported fields as meaningful', () => {
+    expect(validateCertifiedProfile(null)).toBeUndefined()
+    expect(
+      validateCertifiedProfile({ createdAt, displayName: 'Alice' }),
+    ).toBeUndefined()
+    expect(
+      validateCertifiedProfile(
+        profile({ $type: 'app.bsky.actor.profile', displayName: 'Alice' }),
+      ),
+    ).toBeUndefined()
+    expect(
+      validateCertifiedProfile(
+        profile({ avatar: smallImage({ mimeType: 'application/pdf' }) }),
+      ),
+    ).toBeUndefined()
+
+    const empty = validateCertifiedProfile(profile())
+    expect(empty).toBeDefined()
+    expect(empty !== undefined && isMeaningfulCertifiedProfile(empty)).toBe(
+      false,
+    )
+    for (const field of [
+      { displayName: 'Alice' },
+      { description: 'Certified bio' },
+      { avatar: uriImage('https://example.com/avatar.png') },
+      {
+        banner: {
+          $type: 'org.hypercerts.defs#uri',
+          uri: 'https://example.com/banner.png',
+        },
+      },
+      { pronouns: 'they/them' },
+      { website: 'https://example.com' },
+    ] satisfies JsonObject[]) {
+      const validated = validateCertifiedProfile(profile(field))
+      expect(validated).toBeDefined()
+      expect(
+        validated !== undefined && isMeaningfulCertifiedProfile(validated),
+      ).toBe(true)
+    }
   })
 })
 

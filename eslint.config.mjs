@@ -169,36 +169,6 @@ export default [
     },
   },
   {
-    files: ['src/hydration/service.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: [
-            pgRestriction,
-            {
-              name: 'prom-client',
-              message:
-                'Import prom-client only in src/metrics.ts and expose metrics operations through that adapter.',
-            },
-          ],
-          patterns: [
-            {
-              group: ['../api/*', '../api/**'],
-              message:
-                'Hydration must depend on internal feed contracts, not API handlers or the public feed service.',
-            },
-            {
-              group: ['../feed/service.js'],
-              message:
-                'Hydration must not call the public feed skeleton service; use the internal feed-page contract.',
-            },
-          ],
-        },
-      ],
-    },
-  },
-  {
     files: ['test/**/*.test.ts'],
     plugins: { vitest },
     rules: {

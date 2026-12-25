@@ -37,6 +37,7 @@ describe('Database', () => {
         max: 5,
         min: 1,
         idleTimeoutMillis: 120_000,
+        application_name: 'hypercerts-views-service',
       }),
     )
   })

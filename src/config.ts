@@ -31,14 +31,14 @@ export interface Config {
   readonly gracefulShutdownMs: number
   /** DID of this service; required as the service-auth JWT audience. */
   readonly serviceDid: DidString
+  /** Additional legacy DIDs accepted as service-auth JWT audiences. */
+  readonly serviceLegacyAudiences: readonly DidString[]
   /** Maximum accepted age of a service-auth JWT, in seconds. */
   readonly serviceAuthMaxAgeSeconds: number
   /** Maximum time allowed for one DID document resolution. */
   readonly didResolutionTimeoutMs: number
   /** Orglabeler DIDs trusted to provide account-quality labels. */
   readonly trustedQualityLabelerDids: readonly string[]
-  /** Registers the experimental MaEarth Following feed. Off unless explicitly enabled. */
-  readonly maearthFeedEnabled: boolean
   /** Display URL templates for view avatars and record images. */
   readonly viewImageUrls: ViewImageUrlTemplates
   /** Pino logging threshold. */
@@ -85,20 +85,6 @@ const optionalIntegerEnv = (
     : parseIntegerEnv(raw, name, minimum, maximum)
 }
 
-const booleanEnv = (
-  env: NodeJS.ProcessEnv,
-  name: string,
-  fallback: boolean,
-): boolean => {
-  const raw = env[name]
-  if (raw === undefined || raw === '') return fallback
-  if (raw === 'true') return true
-  if (raw === 'false') return false
-  throw new Error(
-    `${name} must be "true" or "false"; change ${name} from ${JSON.stringify(raw)} to true or false, or unset it to use the default (${String(fallback)}).`,
-  )
-}
-
 /** Loads and validates process environment values before any listener or pool is started. */
 export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
   const databaseUrl = env.DATABASE_URL
@@ -134,6 +120,18 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     )
   }
 
+  const serviceLegacyAudiences: DidString[] = []
+  for (const raw of (env.SERVICE_LEGACY_AUDIENCES ?? '').split(',')) {
+    const did = raw.trim()
+    if (did === '') continue
+    if (!isValidDid(did)) {
+      throw new Error(
+        `SERVICE_LEGACY_AUDIENCES contains invalid DID ${JSON.stringify(did)}; set it to a comma-separated list of valid DIDs, or leave it empty to accept only SERVICE_DID as the service-auth audience.`,
+      )
+    }
+    if (!serviceLegacyAudiences.includes(did)) serviceLegacyAudiences.push(did)
+  }
+
   const trustedQualityLabelerDids = [
     ...new Set(
       (env.TRUSTED_QUALITY_LABELER_DIDS ?? '')
@@ -163,6 +161,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     host: env.HOST === undefined || env.HOST === '' ? '0.0.0.0' : env.HOST,
     port,
     serviceDid,
+    serviceLegacyAudiences,
     serviceAuthMaxAgeSeconds: integerEnv(
       env,
       'SERVICE_AUTH_MAX_AGE_SECONDS',
@@ -227,7 +226,6 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     ),
     trustedQualityLabelerDids,
     viewImageUrls: loadViewImageUrls(env),
-    maearthFeedEnabled: booleanEnv(env, 'MAEARTH_FEED_ENABLED', false),
     logLevel:
       env.LOG_LEVEL === undefined || env.LOG_LEVEL === ''
         ? 'info'

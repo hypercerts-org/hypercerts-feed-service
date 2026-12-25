@@ -25,7 +25,7 @@ const hypercertsPackageRoot = dirname(
   require.resolve('@hypercerts-org/lexicon/package.json'),
 )
 const lexPackageRoot = dirname(dirname(require.resolve('@atproto/lex')))
-const stagingRoot = await mkdtemp(join(tmpdir(), 'hypercerts-feed-lexicons-'))
+const stagingRoot = await mkdtemp(join(tmpdir(), 'hypercerts-views-lexicons-'))
 const stagedLexicons = join(stagingRoot, 'lexicons')
 
 const pathExists = async (path) => {
@@ -65,7 +65,7 @@ try {
   }
 
   // lex build resolves refs from one directory. Stage only the exact published
-  // Hypercerts definitions referenced by the feed wire contract.
+  // Hypercerts definitions referenced by the view wire contract.
   const hypercertsDefs = JSON.parse(
     await readFile(
       join(hypercertsPackageRoot, 'lexicons/org/hypercerts/defs.json'),
@@ -81,7 +81,7 @@ try {
     )
   ) {
     throw new Error(
-      'The installed @hypercerts-org/lexicon package does not expose the org.hypercerts.defs image and blob definitions required by the feed contract; verify the pinned package version before regenerating feed schemas.',
+      'The installed @hypercerts-org/lexicon package does not expose the org.hypercerts.defs image and blob definitions required by the view contract; verify the pinned package version before regenerating view schemas.',
     )
   }
   const destination = join(stagedLexicons, 'org/hypercerts/defs.json')
@@ -120,7 +120,7 @@ try {
   )
   execFileSync(
     process.execPath,
-    [join(repositoryRoot, 'scripts/fix-generated-feed-defs.mjs')],
+    [join(repositoryRoot, 'scripts/fix-generated-defs.mjs')],
     { stdio: 'inherit' },
   )
 

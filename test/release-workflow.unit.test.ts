@@ -44,6 +44,7 @@ const workflowStep = (source: string, name: string): string => {
 
 describe('release workflow', () => {
   test('configures Changesets for private GitHub releases from main', () => {
+    expect(packageJson.name).toBe('@hypercerts/views-service')
     expect(packageJson.private).toBe(true)
     expect(objectAt(packageJson, 'engines').node).toBe('>=22.19.0')
     const scripts = objectAt(packageJson, 'scripts')
@@ -57,7 +58,7 @@ describe('release workflow', () => {
       baseBranch: 'main',
       changelog: [
         '@changesets/changelog-github',
-        { repo: 'hypercerts-org/hypercerts-feed-service' },
+        { repo: 'hypercerts-org/views-service' },
       ],
       privatePackages: { version: true, tag: true },
     })
@@ -108,7 +109,7 @@ describe('release workflow', () => {
     )
     expect(releaseWorkflow).toContain('image: postgres:16-alpine')
     expect(releaseWorkflow).toContain(
-      'TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hypercerts_feed_test',
+      'TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/views_service_test',
     )
     expect(releaseWorkflow).toMatch(/run: npm run check\s/)
     expect(releaseWorkflow).toMatch(/run: npm test\s/)

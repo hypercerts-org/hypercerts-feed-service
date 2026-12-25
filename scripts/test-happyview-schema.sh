@@ -105,4 +105,4 @@ if [ -n "$issues" ]; then
   exit 1
 fi
 
-printf '%s\n' 'HappyView schema matches the feed service contract.'
+printf '%s\n' 'HappyView schema matches the views service contract.'

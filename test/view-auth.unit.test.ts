@@ -43,7 +43,6 @@ const otherDid = 'did:plc:ewvi7nxzyoun6zhxrhs64oiz'
 const serviceDid = 'did:web:feed.example'
 const skeletonNsid = 'org.hypercerts.view.getFeedSkeleton'
 const feedNsid = 'org.hypercerts.view.getFeed'
-const legacySkeletonNsid = 'org.hypercerts.feed.getFeedSkeleton'
 const publicFeedId = 'certified.public'
 const logger = pino({ enabled: false })
 
@@ -374,11 +373,6 @@ describe('view procedure wrapper service auth', () => {
       'wrong endpoint',
       async (keypair: P256Keypair) =>
         `Bearer ${await signedJwt(keypair, { lxm: feedNsid })}`,
-    ],
-    [
-      'legacy endpoint',
-      async (keypair: P256Keypair) =>
-        `Bearer ${await signedJwt(keypair, { lxm: legacySkeletonNsid })}`,
     ],
   ])(
     'rejects a %s with 401 AuthenticationRequired without anonymous fallback',

@@ -1,6 +1,7 @@
 import { DEFAULT_VIEW_IMAGE_URLS } from '../src/views/image-urls.js'
 import type { QueryResultRow } from 'pg'
 import { LexServerAuthError } from '@atproto/lex-server'
+import { createServer } from '@atproto/lex-server/nodejs'
 import pino from 'pino'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -11,8 +12,6 @@ import type {
 } from '../src/auth/service-auth.js'
 import type { DatabaseCompatibilityChecker } from '../src/database.js'
 import { FeedError, FeedErrorCode } from '../src/feed/errors.js'
-import type { FeedSkeletonReader } from '../src/feed/service.js'
-import type { HydratedFeedReader } from '../src/hydration/service.js'
 import { $output as skeletonOutput } from '../src/lexicons/org/hypercerts/view/getFeedSkeleton.js'
 import { $output as feedOutput } from '../src/lexicons/org/hypercerts/view/getFeed.js'
 import { Metrics } from '../src/metrics.js'
@@ -61,14 +60,6 @@ const isJsonObject = (value: unknown): value is JsonObject =>
 const compatibleDatabase: DatabaseCompatibilityChecker = {
   checkCompatibility: vi.fn(() => Promise.resolve({ compatible: true })),
 }
-
-const emptyLegacySkeleton = (): FeedSkeletonReader => ({
-  getFeedSkeleton: vi.fn(() => Promise.resolve({ feed: [] })),
-})
-
-const emptyLegacyHydrated = (): HydratedFeedReader => ({
-  getFeed: vi.fn(() => Promise.resolve({ feed: [] })),
-})
 
 class FakeViewQueryExecutor<Row extends QueryResultRow> {
   readonly calls: {
@@ -177,8 +168,6 @@ const buildViewApp = (
   const app = createApp(
     compatibleDatabase,
     {
-      skeleton: emptyLegacySkeleton(),
-      hydrated: emptyLegacyHydrated(),
       views,
     },
     metrics,
@@ -270,8 +259,6 @@ describe('view HTTP routes', () => {
     const app = createApp(
       compatibleDatabase,
       {
-        skeleton: emptyLegacySkeleton(),
-        hydrated: emptyLegacyHydrated(),
         views: {
           registry,
           skeleton: new ViewFeedSkeletonService(),
@@ -327,11 +314,15 @@ describe('view HTTP routes', () => {
     })
 
     const response = await app.fetch(
-      post(skeletonPath, JSON.stringify(viewRequest({ limit: 1 }))),
+      post(skeletonPath, JSON.stringify(viewRequest({ limit: 1 })), {
+        origin: 'https://certified.app',
+      }),
     )
     const rawBody: unknown = await response.json()
 
     expect(response.status).toBe(200)
+    expect(response.headers.get('access-control-allow-origin')).toBe('*')
+    expect(response.headers.has('vary')).toBe(false)
     expect(database.calls).toHaveLength(1)
     expect(actors.calls).toEqual([])
     expect(records.calls).toEqual([])
@@ -657,8 +648,6 @@ describe('view HTTP routes', () => {
         const app = createApp(
           compatibleDatabase,
           {
-            skeleton: emptyLegacySkeleton(),
-            hydrated: emptyLegacyHydrated(),
             views: {
               registry,
               skeleton: new ViewFeedSkeletonService(),
@@ -791,6 +780,12 @@ describe('view HTTP routes', () => {
         }),
       )
       expect(oversized.status).toBe(413)
+      expect(oversized.headers.get('access-control-allow-origin')).toBe('*')
+      await expect(oversized.json()).resolves.toEqual({
+        error: 'InvalidRequest',
+        message:
+          'Request body exceeds the 65536-byte limit; remove unnecessary feed parameters or other fields before retrying.',
+      })
       expect(database.calls).toEqual([])
     },
   )
@@ -945,7 +940,7 @@ describe('view HTTP routes', () => {
     expect(metricText).toContain('error="InternalError"')
   })
 
-  it('maps service FeedErrors with their status', async () => {
+  it('maps service FeedErrors with their status, counted once and without the cause', async () => {
     const baseFeed = createCertifiedNetworkFeed(
       { database: new FakeViewQueryExecutor<CertifiedNetworkViewQueryRow>([]) },
       [],
@@ -954,10 +949,15 @@ describe('view HTTP routes', () => {
       ...baseFeed,
       loadPage: () =>
         Promise.reject(
-          new FeedError(FeedErrorCode.InvalidRequest, 'Bad view request.', 422),
+          new FeedError(
+            FeedErrorCode.InvalidRequest,
+            'Bad view request.',
+            422,
+            { cause: new Error('secret database detail') },
+          ),
         ),
     }
-    const { app } = buildViewApp({ feed })
+    const { app, metrics } = buildViewApp({ feed })
 
     const response = await app.fetch(
       post(skeletonPath, JSON.stringify(viewRequest())),
@@ -968,5 +968,259 @@ describe('view HTTP routes', () => {
       error: 'InvalidRequest',
       message: 'Bad view request.',
     })
+    expect(await metrics.registry.metrics()).toContain(
+      'hypercerts_feed_errors_total{error="InvalidRequest"} 1',
+    )
+  })
+
+  it('redacts unknown failures', async () => {
+    const baseFeed = createCertifiedNetworkFeed(
+      { database: new FakeViewQueryExecutor<CertifiedNetworkViewQueryRow>([]) },
+      [],
+    )
+    const feed: ViewFeedConfig = {
+      ...baseFeed,
+      loadPage: () => Promise.reject(new Error('secret query failure')),
+    }
+    const { app } = buildViewApp({ feed })
+
+    const response = await app.fetch(
+      post(hydratedPath, JSON.stringify(viewRequest())),
+    )
+    const body = await response.text()
+
+    expect(response.status).toBe(500)
+    expect(body).not.toContain('secret query failure')
+    expect(JSON.parse(body)).toMatchObject({ error: 'InternalError' })
+  })
+
+  it('keeps authentication usable after a real HTTP POST body has been read', async () => {
+    const { app } = buildViewApp({
+      auth: ({ request }) => {
+        request.signal.throwIfAborted()
+        expect(request.headers.get('authorization')).toBe('Bearer test-token')
+        return Promise.resolve(credentialsFor(viewerDid))
+      },
+    })
+    const server = createServer(app)
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+
+    try {
+      const address = server.address()
+      if (address === null || typeof address === 'string') {
+        throw new Error('Expected a TCP test server address')
+      }
+      const response = await fetch(
+        `http://127.0.0.1:${String(address.port)}/xrpc/org.hypercerts.view.getFeedSkeleton`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: 'Bearer test-token',
+          },
+          body: JSON.stringify(viewRequest()),
+        },
+      )
+      expect(response.status).toBe(200)
+      await expect(response.json()).resolves.toEqual({ feed: [] })
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => {
+          if (error !== undefined) reject(error)
+          else resolve()
+        })
+      })
+    }
+  })
+
+  it('cancels and rejects an oversized streamed body', async () => {
+    const { app, database } = buildViewApp()
+    const cancel = vi.fn()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(64 * 1024 + 1))
+      },
+      cancel,
+    })
+
+    const response = await app.fetch(
+      new Request(hydratedPath, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+        duplex: 'half',
+      } as RequestInit & { duplex: 'half' }),
+    )
+
+    expect(response.status).toBe(413)
+    expect(cancel).toHaveBeenCalledWith('request body limit exceeded')
+    expect(database.calls).toEqual([])
+  })
+
+  it.each([
+    ['missing requested method', {}, 'must request POST'],
+    [
+      'unsupported requested method',
+      { 'access-control-request-method': 'GET' },
+      'must request POST',
+    ],
+    [
+      'unsupported requested header',
+      {
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type, x-request-id',
+      },
+      'unsupported header',
+    ],
+  ] as const)(
+    'rejects a preflight with %s',
+    async (_label, headers, message) => {
+      const { app, metrics } = buildViewApp()
+
+      const response = await app.fetch(
+        new Request(hydratedPath, { method: 'OPTIONS', headers }),
+      )
+
+      expect(response.status).toBe(400)
+      expect(response.headers.get('access-control-allow-origin')).toBe('*')
+      await expectErrorResponse(response, 'InvalidRequest', message)
+      expect(await metrics.registry.metrics()).toContain(
+        'hypercerts_feed_errors_total{error="InvalidRequest"} 1',
+      )
+    },
+  )
+})
+
+describe('operational HTTP routes', () => {
+  const serviceDid = 'did:web:dev.feed.hypercerts.dev'
+  const operationalApp = (
+    did?: string,
+    database: DatabaseCompatibilityChecker = compatibleDatabase,
+  ) => {
+    const metrics = new Metrics()
+    return {
+      metrics,
+      app: createApp(database, {}, metrics, logger, undefined, did),
+    }
+  }
+
+  it('describes the service at the GET-only root route', async () => {
+    const { app, metrics } = operationalApp()
+
+    const response = await app.fetch(new Request('http://localhost/'))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    await expect(response.json()).resolves.toEqual({
+      name: 'Hypercerts Views Service',
+      description: 'Read-only Hypercerts views over XRPC.',
+      endpoints: [
+        '/xrpc/org.hypercerts.view.getFeedSkeleton',
+        '/xrpc/org.hypercerts.view.getFeed',
+        '/xrpc/org.hypercerts.view.describeViews',
+      ],
+    })
+    expect(await metrics.registry.metrics()).toContain('route="root"')
+
+    const wrongMethod = await app.fetch(post('http://localhost/', '{}'))
+    expect(wrongMethod.status).toBe(405)
+    expect(wrongMethod.headers.get('allow')).toBe('GET')
+  })
+
+  it('publishes the configured did:web rather than the request hostname', async () => {
+    const { app } = operationalApp(serviceDid)
+
+    const response = await app.fetch(
+      new Request('https://other.example/.well-known/did.json'),
+    )
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({
+      id: serviceDid,
+      service: [
+        {
+          id: '#hypercerts_views',
+          type: 'HypercertsViewsService',
+          serviceEndpoint: 'https://dev.feed.hypercerts.dev',
+        },
+      ],
+    })
+
+    const wrongMethod = await app.fetch(
+      post('https://other.example/.well-known/did.json', '{}'),
+    )
+    expect(wrongMethod.status).toBe(405)
+    expect(wrongMethod.headers.get('allow')).toBe('GET')
+  })
+
+  it('does not publish a did:web document for a non-web DID', async () => {
+    const { app } = operationalApp(viewerDid)
+
+    const response = await app.fetch(
+      new Request('http://localhost/.well-known/did.json'),
+    )
+
+    expect(response.status).toBe(404)
+  })
+
+  it('serves health and readiness status for a compatible database', async () => {
+    const { app } = operationalApp()
+
+    const health = await app.fetch(new Request('http://localhost/health'))
+    const ready = await app.fetch(new Request('http://localhost/ready'))
+
+    expect(health.status).toBe(200)
+    await expect(health.json()).resolves.toEqual({ status: 'ok' })
+    expect(ready.status).toBe(200)
+    await expect(ready.json()).resolves.toEqual({ status: 'ready' })
+  })
+
+  it('reports readiness failures without marking the process unhealthy', async () => {
+    const { app } = operationalApp(undefined, {
+      checkCompatibility: () =>
+        Promise.resolve({ compatible: false, reason: 'not compatible' }),
+    })
+
+    const health = await app.fetch(new Request('http://localhost/health'))
+    const ready = await app.fetch(new Request('http://localhost/ready'))
+
+    expect(health.status).toBe(200)
+    await expect(health.json()).resolves.toEqual({ status: 'ok' })
+    expect(ready.status).toBe(503)
+    await expect(ready.json()).resolves.toMatchObject({
+      status: 'not_ready',
+      reason: 'not compatible',
+    })
+  })
+
+  it('keeps operational routes out of CORS and feed error metrics', async () => {
+    const { app, metrics } = operationalApp()
+
+    for (const path of ['/health', '/ready']) {
+      const response = await app.fetch(
+        post(`http://localhost${path}`, '{}', {
+          origin: 'https://certified.app',
+        }),
+      )
+      expect(response.status).toBe(405)
+      expect(response.headers.has('access-control-allow-origin')).toBe(false)
+    }
+
+    expect(await metrics.registry.metrics()).not.toContain(
+      'hypercerts_feed_errors_total{error="InvalidRequest"}',
+    )
+  })
+
+  it('does not expose metrics and bounds the method label', async () => {
+    const { app, metrics } = operationalApp()
+
+    const response = await app.fetch(new Request('http://localhost/metrics'))
+    await app.fetch(new Request('http://localhost/x', { method: 'BREW' }))
+    const metricText = await metrics.registry.metrics()
+
+    expect(response.status).toBe(404)
+    expect(metricText).toContain('method="OTHER"')
+    expect(metricText).not.toContain('method="BREW"')
   })
 })

@@ -14,9 +14,6 @@ const copySql = async (sourcePath, destinationPath) => {
   )
 }
 
-await copySql('src/feed/feed-query.sql', 'dist/src/feed/feed-query.sql')
-await copySql('src/feed/maearth-query.sql', 'dist/src/feed/maearth-query.sql')
-
 const { feedFolders } = await discoverViewLexicons(repositoryRoot)
 for (const folder of feedFolders) {
   await copySql(

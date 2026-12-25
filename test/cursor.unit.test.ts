@@ -7,8 +7,8 @@ import {
 } from '../src/feed/cursor.js'
 import { type FeedError, FeedErrorCode } from '../src/feed/errors.js'
 
-const feedId = 'org.hypercerts.feed.defs#hypercertsFeed'
-const otherFeedId = 'org.hypercerts.feed.defs#otherFeed'
+const feedId = 'certified-network'
+const otherFeedId = 'following-activity'
 const uri =
   'at://did:plc:ar7c4by46qjdydhdevvrndac/org.hypercerts.claim.activity/3kpn'
 const row = {

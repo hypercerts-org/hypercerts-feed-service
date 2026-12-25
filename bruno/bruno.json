@@ -1,6 +1,6 @@
 {
   "version": "1",
-  "name": "Hypercerts Feed Service",
+  "name": "Hypercerts Views Service",
   "type": "collection",
   "ignore": ["node_modules", ".git"]
 }

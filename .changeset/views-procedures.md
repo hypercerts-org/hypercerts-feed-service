@@ -1,5 +1,5 @@
 ---
-'@hypercerts/hypercerts-feed-service': minor
+'@hypercerts/views-service': minor
 ---
 
 - Add `org.hypercerts.view.getFeed`, `org.hypercerts.view.getFeedSkeleton`, and `org.hypercerts.view.describeViews` over the registered `certified-network` and `following-activity` view feeds.

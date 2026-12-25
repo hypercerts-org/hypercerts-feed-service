@@ -1,6 +1,6 @@
 # Releasing
 
-This repository uses Changesets to version the service and create GitHub Releases. The package is private and is never published to npm. Releases are not coupled to deployment.
+This repository uses Changesets to version the private `@hypercerts/views-service` package and create GitHub Releases. The package is private and is never published to npm. Releases are not coupled to deployment.
 
 ## Contributors
 
@@ -23,7 +23,7 @@ Commit the generated `.changeset/*.md` file with the pull request. Local develop
 
 ## Publishing `org.hypercerts.view.*` Lexicons
 
-The Release workflow publishes only the six `org.hypercerts.view.*` Lexicons owned by this repository: the shared `defs`, `getFeed`, `getFeedSkeleton`, and `describeViews`, plus the per-feed `certifiedNetwork` and `followingActivity` Lexicons under `views/*/lexicon.json`. It does not publish `org.hypercerts.feed.*`, vendored `app.bsky.*`/`com.atproto.*`, or delete network-only records.
+The Release workflow publishes only the six `org.hypercerts.view.*` Lexicons owned by this repository: the shared `defs`, `getFeed`, `getFeedSkeleton`, and `describeViews`, plus the per-feed `certifiedNetwork` and `followingActivity` Lexicons under `views/*/lexicon.json`. It does not publish vendored `app.bsky.*`/`com.atproto.*` Lexicons or delete network-only records.
 
 Configuration lives in `scripts/publish-lexicons.mjs`: authority DID `did:plc:s4puetfspot742ai7y4otuel`, PDS `https://lionsmane.us-east.host.bsky.network`, collection `com.atproto.lexicon.schema`, and DNS name `_lexicon.view.hypercerts.org` in the `hypercerts.org` Cloudflare zone.
 
