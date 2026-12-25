@@ -5,15 +5,7 @@ import { createApp } from './app.js'
 import { createConfiguredServiceAuth } from './auth/service-auth.js'
 import { loadConfig } from './config.js'
 import { Database } from './database.js'
-import { createMaearthFeed, MaearthFeedService } from './feed/maearth.js'
-import { MAEARTH_FEED_ID } from './feed/maearth-types.js'
-import { createHypercertsFeed } from './feed/query.js'
-import { FeedRegistry } from './feed/registry.js'
-import { FeedService } from './feed/service.js'
 import { loadLocalEnvironment } from './environment.js'
-import { PostgresIdentityReader } from './hydration/identity.js'
-import { HydratedFeedRouter } from './hydration/router.js'
-import { HydratedFeedService } from './hydration/service.js'
 import {
   closeMetricsServer,
   createMetricsServer,
@@ -33,26 +25,6 @@ const config = loadConfig()
 const logger = pino({ level: config.logLevel })
 const metrics = new Metrics()
 const database = new Database(config, logger)
-const hypercertsFeed = createHypercertsFeed(
-  { database, metrics },
-  config.trustedQualityLabelerDids,
-)
-const feeds = new FeedRegistry([
-  hypercertsFeed,
-  ...(config.maearthFeedEnabled
-    ? [createMaearthFeed({ database, metrics })]
-    : []),
-])
-const feedService = new FeedService(feeds)
-const identities = new PostgresIdentityReader(database)
-const hydratedFeed = new HydratedFeedRouter(
-  new HydratedFeedService(feeds, identities),
-  new Map(
-    config.maearthFeedEnabled
-      ? [[MAEARTH_FEED_ID, new MaearthFeedService(feeds)]]
-      : [],
-  ),
-)
 const viewRegistry = createRegisteredViewRegistry(database, {
   trustedQualityLabelerDids: config.trustedQualityLabelerDids,
   metrics,
@@ -70,8 +42,6 @@ const auth = createConfiguredServiceAuth(config)
 const app = createApp(
   database,
   {
-    skeleton: feedService,
-    hydrated: hydratedFeed,
     views: {
       registry: viewRegistry,
       skeleton: viewSkeleton,
@@ -138,7 +108,7 @@ try {
 }
 logger.info(
   { host: config.host, port: config.port },
-  'Hypercerts feed service is listening',
+  'Hypercerts Views Service is listening',
 )
 
 try {

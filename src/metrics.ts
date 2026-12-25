@@ -7,8 +7,6 @@ import {
 } from 'prom-client'
 
 import type { FeedErrorCode } from './feed/errors.js'
-import type { MaearthKind } from './feed/maearth-types.js'
-import type { FeedKind } from './feed/types.js'
 import type { ViewKind } from './views/types.js'
 
 const boundedHttpMethod = (method: string): 'GET' | 'POST' | 'OTHER' => {
@@ -95,14 +93,14 @@ export class Metrics {
 
   /** Records the duration of one named database operation. */
   observeDatabase(
-    operation: 'feed' | 'view' | 'readiness',
+    operation: 'view' | 'readiness',
     durationSeconds: number,
   ): void {
     this.#databaseDuration.observe({ operation }, durationSeconds)
   }
 
   /** Records generated page size and its bounded event-kind distribution. */
-  observeResult(kinds: readonly (FeedKind | MaearthKind | ViewKind)[]): void {
+  observeResult(kinds: readonly ViewKind[]): void {
     this.#resultItems.observe(kinds.length)
     for (const kind of kinds) this.#resultKinds.inc({ kind })
   }

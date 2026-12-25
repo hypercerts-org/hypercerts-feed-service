@@ -72,8 +72,8 @@ const withFixture = async (
       sharedDocument,
     )
     await writeJson(
-      join(root, 'lexicons/org/hypercerts/feed/defs.json'),
-      viewLexicon('org.hypercerts.feed.defs', 'Legacy feed defs.'),
+      join(root, 'lexicons/org/hypercerts/other/defs.json'),
+      viewLexicon('org.hypercerts.other.defs', 'Non-view defs.'),
     )
     await writeViewFolder(root, 'certified-network', feedId)
     const documents = new Map<string, JsonObject>([
@@ -230,7 +230,7 @@ describe('view Lexicon publisher', () => {
     ])
   })
 
-  it('ignores feed Lexicons and vendored external Lexicons', async () => {
+  it('ignores Lexicons outside the shared view directory', async () => {
     await withFixture(async (root) => {
       const owned = await collectOwnedLexicons(root)
       expect(owned.map((lexicon) => lexicon.id)).toEqual([
@@ -288,8 +288,8 @@ describe('view Lexicon publisher', () => {
         networkRecord(viewLexicon('org.hypercerts.view.stale', 'Stale')),
       ],
       [
-        'org.hypercerts.feed.defs',
-        networkRecord(viewLexicon('org.hypercerts.feed.defs', 'External')),
+        'org.hypercerts.other.defs',
+        networkRecord(viewLexicon('org.hypercerts.other.defs', 'External')),
       ],
     ])
 

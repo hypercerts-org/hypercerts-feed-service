@@ -16,14 +16,14 @@ import {
   type OptionalServiceAuth,
   type ServiceAuthCredentials,
 } from '../src/auth/service-auth.js'
-import { main as hydratedMethod } from '../src/lexicons/org/hypercerts/feed/getFeed.defs.js'
-import { main as skeletonMethod } from '../src/lexicons/org/hypercerts/feed/getFeedSkeleton.defs.js'
+import { main as hydratedMethod } from '../src/lexicons/org/hypercerts/view/getFeed.defs.js'
+import { main as skeletonMethod } from '../src/lexicons/org/hypercerts/view/getFeedSkeleton.defs.js'
 
 const issuerDid = 'did:plc:ar7c4by46qjdydhdevvrndac'
 const otherIssuerDid = 'did:plc:ewvi7nxzyoun6zhxrhs64oiz'
 const serviceDid = 'did:web:feed.example'
-const skeletonNsid = 'org.hypercerts.feed.getFeedSkeleton'
-const hydratedNsid = 'org.hypercerts.feed.getFeed'
+const skeletonNsid = 'org.hypercerts.view.getFeedSkeleton'
+const hydratedNsid = 'org.hypercerts.view.getFeed'
 const baseTimeMs = 1_700_000_000_000
 
 let nextJti = 0
@@ -156,6 +156,42 @@ describe('optional AT Protocol service authentication', () => {
       )
     },
   )
+
+  it('accepts tokens for declared legacy audiences and rejects undeclared ones', async () => {
+    const keypair = await P256Keypair.create()
+    const legacyAudience = 'did:web:legacy.example'
+    const auth = createOptionalServiceAuth({
+      audience: serviceDid,
+      legacyAudiences: [legacyAudience],
+      didResolver: resolverFor(keypair),
+    })
+    const legacyToken = await signedJwt(keypair, {
+      aud: legacyAudience,
+      jti: 'legacy-audience-jti',
+    })
+    const currentToken = await signedJwt(keypair, {
+      aud: serviceDid,
+      jti: 'current-audience-jti',
+    })
+    const undeclaredToken = await signedJwt(keypair, {
+      aud: 'did:web:other.example',
+      jti: 'undeclared-audience-jti',
+    })
+
+    await expect(
+      auth(authContext(`Bearer ${legacyToken}`)),
+    ).resolves.toMatchObject({ did: issuerDid })
+    await expect(
+      auth(authContext(`Bearer ${currentToken}`)),
+    ).resolves.toMatchObject({ did: issuerDid })
+    await expect(
+      auth(authContext(`Bearer ${undeclaredToken}`)),
+    ).rejects.toMatchObject({
+      error: 'AuthenticationRequired',
+      status: 401,
+      wwwAuthenticate: { Bearer: { error: 'InvalidAudience' } },
+    })
+  })
 
   it('rejects a signed token from an unknown issuer', async () => {
     const keypair = await P256Keypair.create()

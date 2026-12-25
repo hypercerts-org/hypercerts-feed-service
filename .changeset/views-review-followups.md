@@ -1,5 +1,5 @@
 ---
-'@hypercerts/hypercerts-feed-service': minor
+'@hypercerts/views-service': minor
 ---
 
 - Record view feed query duration with the `view` database metric label and record emitted view kinds, including grouped row kinds, in feed result metrics.

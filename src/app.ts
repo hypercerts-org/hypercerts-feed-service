@@ -3,16 +3,12 @@ import { performance } from 'node:perf_hooks'
 import { LexRouter, LexServerError } from '@atproto/lex-server'
 import type { Logger } from 'pino'
 
-import { registerGetFeedSkeleton } from './api/get-feed-skeleton.js'
-import { registerGetFeed } from './api/get-feed.js'
 import { registerViewDescribeViews } from './api/view-describe-views.js'
 import { registerViewGetFeedSkeleton } from './api/view-get-feed-skeleton.js'
 import { registerViewGetFeed } from './api/view-get-feed.js'
 import type { OptionalServiceAuth } from './auth/service-auth.js'
 import type { DatabaseCompatibilityChecker } from './database.js'
 import { FeedErrorCode } from './feed/errors.js'
-import type { FeedSkeletonReader } from './feed/service.js'
-import type { HydratedFeedReader } from './hydration/service.js'
 import type { Metrics } from './metrics.js'
 import { acceptedViewParamFields, viewFeedLabel } from './views/params.js'
 import type { ViewFeedRegistry } from './views/registry.js'
@@ -21,18 +17,6 @@ import type { ViewFeedReader, ViewFeedSkeletonReader } from './views/service.js'
 const MAX_REQUEST_BODY_BYTES = 64 * 1024
 
 const XRPC_ROUTES = [
-  {
-    path: '/xrpc/org.hypercerts.feed.getFeedSkeleton',
-    nsid: 'org.hypercerts.feed.getFeedSkeleton',
-    label: 'feed_skeleton',
-    method: 'POST',
-  },
-  {
-    path: '/xrpc/org.hypercerts.feed.getFeed',
-    nsid: 'org.hypercerts.feed.getFeed',
-    label: 'feed_hydrated',
-    method: 'POST',
-  },
   {
     path: '/xrpc/org.hypercerts.view.getFeedSkeleton',
     nsid: 'org.hypercerts.view.getFeedSkeleton',
@@ -322,8 +306,8 @@ const observeResponseError = async (
 const handleRootRequest = (request: Request): Response =>
   request.method === 'GET'
     ? jsonResponse({
-        name: 'Hypercerts Feed Service',
-        description: 'Read-only Hypercerts feeds over XRPC.',
+        name: 'Hypercerts Views Service',
+        description: 'Read-only Hypercerts views over XRPC.',
         endpoints: XRPC_ROUTES.map((route) => route.path),
       })
     : methodNotAllowed('GET')
@@ -348,8 +332,8 @@ const handleDidDocumentRequest = (
     id: serviceDid,
     service: [
       {
-        id: '#hypercerts_feed',
-        type: 'HypercertsFeedService',
+        id: '#hypercerts_views',
+        type: 'HypercertsViewsService',
         serviceEndpoint: `https://${hostname}`,
       },
     ],
@@ -448,8 +432,6 @@ export interface AppViewServices {
 
 /** Public feed services registered at the HTTP composition boundary. */
 export interface AppFeedServices {
-  readonly skeleton: FeedSkeletonReader
-  readonly hydrated: HydratedFeedReader
   readonly views?: AppViewServices
 }
 
@@ -471,8 +453,6 @@ export const createApp = (
       )
     },
   })
-  registerGetFeedSkeleton(router, services.skeleton, logger, auth)
-  registerGetFeed(router, services.hydrated, logger, auth)
   if (services.views !== undefined) {
     registerViewGetFeedSkeleton(
       router,

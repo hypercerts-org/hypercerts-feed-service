@@ -24,23 +24,27 @@ describe('loadConfig', () => {
     expect(config.trustedQualityLabelerDids).toEqual([
       'did:plc:ar7c4by46qjdydhdevvrndac',
     ])
-    expect(config.maearthFeedEnabled).toBe(false)
+    expect(config.serviceLegacyAudiences).toEqual([])
   })
 
-  it('enables the experimental MaEarth feed only for an explicit true', () => {
-    expect(
-      loadConfig({ ...validEnvironment, MAEARTH_FEED_ENABLED: 'true' })
-        .maearthFeedEnabled,
-    ).toBe(true)
-    expect(
-      loadConfig({ ...validEnvironment, MAEARTH_FEED_ENABLED: 'false' })
-        .maearthFeedEnabled,
-    ).toBe(false)
-    // Case-sensitive: only the exact lowercase words are accepted.
+  it('loads deduplicated legacy service audiences and rejects invalid DIDs', () => {
+    const legacy = 'did:web:legacy.example'
+    const config = loadConfig({
+      ...validEnvironment,
+      SERVICE_LEGACY_AUDIENCES: ` ${legacy}, ,did:web:other.example,${legacy}`,
+    })
+
+    expect(config.serviceLegacyAudiences).toEqual([
+      legacy,
+      'did:web:other.example',
+    ])
     expect(() =>
-      loadConfig({ ...validEnvironment, MAEARTH_FEED_ENABLED: 'TRUE' }),
+      loadConfig({
+        ...validEnvironment,
+        SERVICE_LEGACY_AUDIENCES: 'not-a-did',
+      }),
     ).toThrow(
-      'MAEARTH_FEED_ENABLED must be "true" or "false"; change MAEARTH_FEED_ENABLED from "TRUE" to true or false',
+      'SERVICE_LEGACY_AUDIENCES contains invalid DID "not-a-did"; set it to a comma-separated list of valid DIDs',
     )
   })
 
