@@ -12,6 +12,7 @@ import {
 } from '../lexicons/org/hypercerts/view/defs.js'
 import { buildActorViewBasic } from './actor-views.js'
 import type { ViewActorContext, ViewActorReader } from './actor-reader.js'
+import type { ViewImageUrlTemplates } from './image-urls.js'
 import { buildItemView } from './item-view.js'
 import type { ViewRecordContext, ViewRecordReader } from './record-reader.js'
 import { buildRecordView } from './record-views.js'
@@ -145,6 +146,7 @@ export class ViewHydratedFeedService implements ViewFeedReader {
   constructor(
     private readonly actors: ViewActorReader,
     private readonly records: ViewRecordReader,
+    private readonly imageUrls: ViewImageUrlTemplates,
     private readonly logger?: Pick<Logger, 'warn'>,
   ) {}
 
@@ -168,7 +170,7 @@ export class ViewHydratedFeedService implements ViewFeedReader {
         : await this.readRecords(resolved, recordRequests.uris)
 
     const actors = actorDids.map((did) =>
-      buildActorViewBasic(did, actorContexts.get(did)),
+      buildActorViewBasic(did, actorContexts.get(did), this.imageUrls),
     )
     const records = recordRequests.uris.map((uri) =>
       buildRecordView(
@@ -176,6 +178,7 @@ export class ViewHydratedFeedService implements ViewFeedReader {
         recordBatch.records.get(uri),
         recordRequests.fallbacks.get(uri),
         resolved.feed.recordViews,
+        this.imageUrls,
         recordBatch.customRecordViews,
         recordBatch.custom?.get(uri),
       ),

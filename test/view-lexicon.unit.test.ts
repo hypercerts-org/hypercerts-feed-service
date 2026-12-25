@@ -175,7 +175,8 @@ const actorViewFixture = {
   did: actorDid,
   handle: 'actor.example',
   displayName: 'Actor',
-  avatar: 'https://example.com/avatar.png',
+  avatar: uriImage,
+  avatarUrl: 'https://example.com/avatar.png',
   isOrganization: false,
 }
 
@@ -187,7 +188,8 @@ const recordViews = [
     subtype: 'activity',
     title: 'Watershed activity',
     shortDescription: 'A short summary.',
-    image: 'https://example.com/record.png',
+    image: uriImage,
+    imageUrl: 'https://example.com/record.png',
   },
   {
     $type: activityRecordViewType,
@@ -261,11 +263,24 @@ describe('shared view Lexicon contract', () => {
       recordRef: { required: ['uri'], optional: ['cid'] },
       actorViewBasic: {
         required: ['did'],
-        optional: ['handle', 'displayName', 'avatar', 'isOrganization'],
+        optional: [
+          'handle',
+          'displayName',
+          'avatar',
+          'avatarUrl',
+          'isOrganization',
+        ],
       },
       recordViewBasic: {
         required: ['uri'],
-        optional: ['cid', 'subtype', 'title', 'shortDescription', 'image'],
+        optional: [
+          'cid',
+          'subtype',
+          'title',
+          'shortDescription',
+          'image',
+          'imageUrl',
+        ],
       },
       activityRecordView: {
         required: ['uri', 'title'],
@@ -273,6 +288,7 @@ describe('shared view Lexicon contract', () => {
           'cid',
           'shortDescription',
           'image',
+          'imageUrl',
           'createdAt',
           'startDate',
           'endDate',
@@ -286,6 +302,7 @@ describe('shared view Lexicon contract', () => {
           'collectionType',
           'shortDescription',
           'image',
+          'imageUrl',
           'createdAt',
           'itemCount',
         ],
@@ -297,6 +314,7 @@ describe('shared view Lexicon contract', () => {
           'title',
           'shortDescription',
           'image',
+          'imageUrl',
           'createdAt',
           'target',
         ],
@@ -349,7 +367,12 @@ describe('shared view Lexicon contract', () => {
         maxLength: 640,
         maxGraphemes: 64,
       },
-      avatar: { type: 'string', format: 'uri' },
+      avatar: {
+        type: 'union',
+        closed: false,
+        refs: ['org.hypercerts.defs#uri', 'org.hypercerts.defs#smallImage'],
+      },
+      avatarUrl: { type: 'string', format: 'uri' },
       isOrganization: { type: 'boolean' },
     })
     expect(valueAt(defs, 'recordViewBasic', 'properties')).toMatchObject({
@@ -362,7 +385,17 @@ describe('shared view Lexicon contract', () => {
         maxLength: 5000,
         maxGraphemes: 500,
       },
-      image: { type: 'string', format: 'uri' },
+      image: {
+        type: 'union',
+        closed: false,
+        refs: [
+          'org.hypercerts.defs#uri',
+          'org.hypercerts.defs#smallImage',
+          'org.hypercerts.defs#largeImage',
+          'org.hypercerts.defs#smallBlob',
+        ],
+      },
+      imageUrl: { type: 'string', format: 'uri' },
     })
 
     for (const name of [

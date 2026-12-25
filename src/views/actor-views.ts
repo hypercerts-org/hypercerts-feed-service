@@ -1,17 +1,12 @@
-import {
-  graphemeLen,
-  utf8Len,
-  type DidString,
-  type UriString,
-} from '@atproto/lex'
+import { graphemeLen, utf8Len, type DidString } from '@atproto/lex'
 
 import {
   isMeaningfulCertifiedProfile,
   validateCertifiedProfile,
-  type ValidatedCertifiedProfile,
 } from '../hydration/validation.js'
 import type { ViewActorContext } from './actor-reader.js'
-import { validUri } from './refs.js'
+import { actorImage } from './image-sources.js'
+import { buildImageUrl, type ViewImageUrlTemplates } from './image-urls.js'
 import type { ActorViewBasic } from '../lexicons/org/hypercerts/view/defs.js'
 
 const MAX_DISPLAY_NAME_BYTES = 640
@@ -21,20 +16,20 @@ const fitsDisplayName = (value: string): boolean =>
   utf8Len(value) <= MAX_DISPLAY_NAME_BYTES &&
   graphemeLen(value) <= MAX_DISPLAY_NAME_GRAPHEMES
 
-const profileAvatarUri = (
-  profile: ValidatedCertifiedProfile,
-): UriString | undefined => {
-  const avatar: unknown = profile.avatar
-  if (
-    typeof avatar !== 'object' ||
-    avatar === null ||
-    !('$type' in avatar) ||
-    avatar.$type !== 'org.hypercerts.defs#uri' ||
-    !('uri' in avatar)
-  ) {
-    return undefined
-  }
-  return validUri(avatar.uri)
+const avatarFields = (
+  did: DidString,
+  certifiedProfile: unknown,
+  templates: ViewImageUrlTemplates,
+): Pick<ActorViewBasic, 'avatar' | 'avatarUrl'> => {
+  const avatar =
+    typeof certifiedProfile === 'object' &&
+    certifiedProfile !== null &&
+    'avatar' in certifiedProfile
+      ? actorImage(certifiedProfile.avatar)
+      : undefined
+  if (avatar === undefined) return {}
+  const avatarUrl = buildImageUrl(templates.avatar, did, avatar)
+  return { avatar, ...(avatarUrl === undefined ? {} : { avatarUrl }) }
 }
 
 /**
@@ -44,6 +39,7 @@ const profileAvatarUri = (
 export const buildActorViewBasic = (
   did: DidString,
   context: ViewActorContext | undefined,
+  templates: ViewImageUrlTemplates,
 ): ActorViewBasic => {
   const isOrganization = context?.isOrganization ?? false
   const profile = validateCertifiedProfile(context?.certifiedProfile)
@@ -55,11 +51,10 @@ export const buildActorViewBasic = (
     profile.displayName !== undefined && fitsDisplayName(profile.displayName)
       ? profile.displayName
       : undefined
-  const avatar = profileAvatarUri(profile)
   return {
     did,
     ...(displayName === undefined ? {} : { displayName }),
-    ...(avatar === undefined ? {} : { avatar }),
+    ...avatarFields(did, context?.certifiedProfile, templates),
     isOrganization,
   }
 }

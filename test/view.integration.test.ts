@@ -1,3 +1,4 @@
+import { DEFAULT_VIEW_IMAGE_URLS } from '../src/views/image-urls.js'
 import { randomUUID } from 'node:crypto'
 
 import { jsonToLex, type $Typed, type JsonObject } from '@atproto/lex'
@@ -162,7 +163,12 @@ const viewDatabase = {
 
 const registry = new ViewFeedRegistry([certifiedFeed, followingFeed])
 const skeletonService = new ViewFeedSkeletonService()
-const hydratedService = new ViewHydratedFeedService(actorReader, recordReader)
+const imageUrls = DEFAULT_VIEW_IMAGE_URLS
+const hydratedService = new ViewHydratedFeedService(
+  actorReader,
+  recordReader,
+  imageUrls,
+)
 
 interface SeedOptions {
   readonly key?: string
@@ -395,7 +401,11 @@ describe('view procedures against Postgres', () => {
     expect(firstPage.actors).toContainEqual({
       did: author,
       displayName: 'Certified Author',
-      avatar: 'https://example.com/avatar.png',
+      avatar: {
+        $type: 'org.hypercerts.defs#uri',
+        uri: 'https://example.com/avatar.png',
+      },
+      avatarUrl: 'https://example.com/avatar.png',
       isOrganization: true,
     })
     expect(JSON.stringify(firstPage)).not.toContain('not-hydrated')
@@ -437,6 +447,7 @@ describe('view procedures against Postgres', () => {
         $type: 'org.hypercerts.defs#smallImage',
         image: protocolBlob(),
       },
+      imageUrl: `https://cdn.bsky.app/img/feed_thumbnail/plain/${author}/${blobCid}@jpeg`,
       startDate: '2026-07-01T00:00:00Z',
       endDate: '2026-07-31T00:00:00Z',
       locationCount: 2,
@@ -452,6 +463,7 @@ describe('view procedures against Postgres', () => {
         $type: 'org.hypercerts.defs#uri',
         uri: 'https://example.com/collection.png',
       },
+      imageUrl: 'https://example.com/collection.png',
       itemCount: 2,
     })
     expect(hydratedRecords.get(seeded.update)).toMatchObject({
@@ -464,6 +476,7 @@ describe('view procedures against Postgres', () => {
         $type: 'org.hypercerts.defs#uri',
         uri: 'https://example.com/report.png',
       },
+      imageUrl: 'https://example.com/report.png',
       target: { uri: seeded.activity, cid },
     })
   })
@@ -966,6 +979,7 @@ describe('view procedures against Postgres', () => {
     const fallbackService = new ViewHydratedFeedService(
       actorReader,
       recordReader,
+      imageUrls,
     )
     const output = await fallbackService.getFeed(
       resolveRequest(
@@ -1008,7 +1022,11 @@ describe('view procedures against Postgres', () => {
         return recordReader.getByUris(uris)
       },
     }
-    const service = new ViewHydratedFeedService(countingActors, countingRecords)
+    const service = new ViewHydratedFeedService(
+      countingActors,
+      countingRecords,
+      imageUrls,
+    )
     const viewer = did()
     const resolved = resolveRequest(certifiedRequest(viewer))
 

@@ -23,6 +23,9 @@ For local development, copy `.env.example` to `.env`. For deployment, copy its v
 | `GRACEFUL_SHUTDOWN_MS`           |       no |   `10000` | Shutdown drain timeout                                                                 |
 | `TRUSTED_QUALITY_LABELER_DIDS`   |       no |     empty | Comma-separated labeler DIDs trusted for current HappyView quality-label rows          |
 | `MAEARTH_FEED_ENABLED`           |       no |   `false` | `true` registers the experimental MaEarth feed; unset or `false` leaves it off         |
+| `VIEW_IMAGE_URLS`                |       no |  built-in | JSON object with `avatar` and `image` URL templates for view display URLs              |
+
+`VIEW_IMAGE_URLS` defaults to `{"avatar":"https://cdn.bsky.app/img/avatar_thumbnail/plain/{did}/{cid}@jpeg","image":"https://cdn.bsky.app/img/feed_thumbnail/plain/{did}/{cid}@jpeg"}`. When set, it must contain both templates and no other keys; each must be a non-empty URL with both `{did}` and `{cid}` placeholders and no other placeholders. Both must be `https:`, except `http:` is allowed only for `localhost`, `127.0.0.1`, and `[::1]` for local development. Invalid values fail startup. The service fills templates locally and never downloads or proxies images; view `…Url` fields are opaque display URLs and the source refs stay in `avatar`/`image`. See [api.md](api.md#image-and-avatar-urls).
 
 `MAEARTH_FEED_ENABLED` gates only the legacy MaEarth feed; the `certified-network` and `following-activity` view feeds are always registered. The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow from the `Release` environment, with no beta namespace; see [Publishing `org.hypercerts.view.*` Lexicons](RELEASING.md#publishing-orghypercertsview-lexicons).
 

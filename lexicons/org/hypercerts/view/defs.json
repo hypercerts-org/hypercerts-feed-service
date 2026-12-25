@@ -54,9 +54,15 @@
           "description": "From the Certified profile, or the organization's legal name when the account is an organization without a profile display name."
         },
         "avatar": {
+          "type": "union",
+          "closed": false,
+          "refs": ["org.hypercerts.defs#uri", "org.hypercerts.defs#smallImage"],
+          "description": "Avatar from the Certified profile. The source ref: what the record holds, for a client that wants its own host or fallback. To just show it, load avatarUrl."
+        },
+        "avatarUrl": {
           "type": "string",
           "format": "uri",
-          "description": "URL of the avatar or organization logo, loadable directly by clients."
+          "description": "Ready-to-load display URL for avatar. Opaque: clients must not parse or rewrite it. Omitted when the service has no safe URL, even if avatar is present."
         },
         "isOrganization": {
           "type": "boolean",
@@ -104,9 +110,20 @@
           "description": "A short summary suitable for a list or one-line row, when the record has one."
         },
         "image": {
+          "type": "union",
+          "closed": false,
+          "refs": [
+            "org.hypercerts.defs#uri",
+            "org.hypercerts.defs#smallImage",
+            "org.hypercerts.defs#largeImage",
+            "org.hypercerts.defs#smallBlob"
+          ],
+          "description": "The record's image, avatar or icon. The source ref: what the record holds, for a client that wants its own host or fallback. To just show it, load imageUrl. Omitted when there is none."
+        },
+        "imageUrl": {
           "type": "string",
           "format": "uri",
-          "description": "URL of the record's image, avatar or icon, loadable directly by clients. Omitted when there is none."
+          "description": "Ready-to-load display URL for image. Opaque: clients must not parse or rewrite it. Omitted when the service has no safe URL, even if image is present."
         }
       }
     },
@@ -134,7 +151,13 @@
         "image": {
           "type": "union",
           "closed": false,
-          "refs": ["org.hypercerts.defs#uri", "org.hypercerts.defs#smallImage"]
+          "refs": ["org.hypercerts.defs#uri", "org.hypercerts.defs#smallImage"],
+          "description": "The source ref: what the record holds, for a client that wants its own host or fallback. To just show it, load imageUrl."
+        },
+        "imageUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Ready-to-load display URL for image. Opaque: clients must not parse or rewrite it. Omitted when the service has no safe URL, even if image is present."
         },
         "createdAt": {
           "type": "string",
@@ -185,7 +208,13 @@
             "org.hypercerts.defs#uri",
             "org.hypercerts.defs#smallImage",
             "org.hypercerts.defs#largeImage"
-          ]
+          ],
+          "description": "The source ref: what the record holds, for a client that wants its own host or fallback. To just show it, load imageUrl."
+        },
+        "imageUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Ready-to-load display URL for image. Opaque: clients must not parse or rewrite it. Omitted when the service has no safe URL, even if image is present."
         },
         "createdAt": {
           "type": "string",
@@ -221,7 +250,13 @@
         "image": {
           "type": "union",
           "closed": false,
-          "refs": ["org.hypercerts.defs#uri", "org.hypercerts.defs#smallBlob"]
+          "refs": ["org.hypercerts.defs#uri", "org.hypercerts.defs#smallBlob"],
+          "description": "The source ref: what the record holds, for a client that wants its own host or fallback. To just show it, load imageUrl."
+        },
+        "imageUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Ready-to-load display URL for image. Opaque: clients must not parse or rewrite it. Omitted when the service has no safe URL, even if image is present."
         },
         "createdAt": {
           "type": "string",

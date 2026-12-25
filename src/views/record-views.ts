@@ -7,17 +7,6 @@ import {
   type UriString,
 } from '@atproto/lex'
 
-import { toProtocolBlobRef } from '../hydration/validation.js'
-import {
-  largeImage as largeImageSchema,
-  smallBlob as smallBlobSchema,
-  smallImage as smallImageSchema,
-  uri as uriSchema,
-  type LargeImage,
-  type SmallBlob,
-  type SmallImage,
-  type Uri,
-} from '../lexicons/org/hypercerts/defs.js'
 import {
   activityRecordView,
   collectionRecordView,
@@ -28,8 +17,15 @@ import {
   type RecordViewBasic,
   type UpdateRecordView,
 } from '../lexicons/org/hypercerts/view/defs.js'
+import {
+  actorImage,
+  collectionImage,
+  updateImage,
+  type ViewImageSource,
+} from './image-sources.js'
+import { buildImageUrl, type ViewImageUrlTemplates } from './image-urls.js'
 import type { ViewRecordContext } from './record-reader.js'
-import { validAtUri, validCid, validDatetime, validUri } from './refs.js'
+import { validAtUri, validCid, validDatetime, validDid } from './refs.js'
 import type {
   ViewCustomRecordViewDefinition,
   ViewRecordViewsConfig,
@@ -40,24 +36,6 @@ const MAX_TITLE_BYTES = 800
 const MAX_TITLE_GRAPHEMES = 80
 const MAX_DESCRIPTION_BYTES = 5000
 const MAX_DESCRIPTION_GRAPHEMES = 500
-const ALLOWED_IMAGE_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/jpg',
-  'image/png',
-  'image/webp',
-])
-const SMALL_IMAGE_MAX_BYTES = 5_242_880
-const LARGE_IMAGE_MAX_BYTES = 10_485_760
-const SMALL_BLOB_MAX_BYTES = 10_485_760
-
-type ViewUriImage = $Typed<Uri>
-type ViewSmallImage = $Typed<SmallImage>
-type ViewLargeImage = $Typed<LargeImage>
-type ViewSmallBlob = $Typed<SmallBlob>
-type ViewActorImage = ViewUriImage | ViewSmallImage
-type ViewCollectionImage = ViewActorImage | ViewLargeImage
-type ViewUpdateImage = ViewUriImage | ViewSmallBlob
-
 type ViewRecordSubtype =
   'activity' | 'collection' | 'update' | 'evaluation' | 'measurement'
 
@@ -85,102 +63,6 @@ const limitedString = (
 const optionalString = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined
 
-const protocolBlobRef = (
-  value: unknown,
-  maxBytes: number,
-  acceptsMimeType: (mimeType: string) => boolean,
-): ReturnType<typeof toProtocolBlobRef> => {
-  if (
-    !isObject(value) ||
-    typeof value.mimeType !== 'string' ||
-    !acceptsMimeType(value.mimeType) ||
-    typeof value.size !== 'number' ||
-    !Number.isInteger(value.size) ||
-    value.size < 0 ||
-    value.size > maxBytes
-  ) {
-    return undefined
-  }
-  return toProtocolBlobRef(value)
-}
-
-const uriImage = (value: unknown): ViewUriImage | undefined => {
-  if (!isObject(value) || value.$type !== uriSchema.$type) {
-    return undefined
-  }
-  const uri = validUri(value.uri)
-  return uri === undefined ? undefined : { $type: uriSchema.$type, uri }
-}
-
-const smallImage = (value: unknown): ViewSmallImage | undefined => {
-  if (!isObject(value) || value.$type !== smallImageSchema.$type) {
-    return undefined
-  }
-  const image = protocolBlobRef(
-    value.image,
-    SMALL_IMAGE_MAX_BYTES,
-    (mimeType) => ALLOWED_IMAGE_MIME_TYPES.has(mimeType),
-  )
-  return image === undefined
-    ? undefined
-    : { $type: smallImageSchema.$type, image }
-}
-
-const largeImage = (value: unknown): ViewLargeImage | undefined => {
-  if (!isObject(value) || value.$type !== largeImageSchema.$type) {
-    return undefined
-  }
-  const image = protocolBlobRef(
-    value.image,
-    LARGE_IMAGE_MAX_BYTES,
-    (mimeType) => ALLOWED_IMAGE_MIME_TYPES.has(mimeType),
-  )
-  return image === undefined
-    ? undefined
-    : { $type: largeImageSchema.$type, image }
-}
-
-const smallBlobImage = (value: unknown): ViewSmallBlob | undefined => {
-  if (!isObject(value) || value.$type !== smallBlobSchema.$type) {
-    return undefined
-  }
-  const blob = protocolBlobRef(value.blob, SMALL_BLOB_MAX_BYTES, (mimeType) =>
-    mimeType.startsWith('image/'),
-  )
-  return blob === undefined ? undefined : { $type: smallBlobSchema.$type, blob }
-}
-
-const activityImage = (value: unknown): ViewActorImage | undefined =>
-  uriImage(value) ?? smallImage(value)
-
-const collectionImage = (value: unknown): ViewCollectionImage | undefined =>
-  uriImage(value) ?? smallImage(value) ?? largeImage(value)
-
-const updateImage = (
-  record: Record<string, unknown>,
-): ViewUpdateImage | undefined => {
-  if (!Array.isArray(record.content)) return undefined
-  for (const entry of record.content) {
-    const image = uriImage(entry) ?? smallBlobImage(entry)
-    if (image !== undefined) return image
-  }
-  return undefined
-}
-
-const basicUpdateImage = (
-  record: Record<string, unknown>,
-): UriString | undefined => {
-  if (!Array.isArray(record.content)) return undefined
-  for (const entry of record.content) {
-    const image = uriImage(entry)
-    if (image !== undefined) return image.uri
-  }
-  return undefined
-}
-
-const uriImageString = (value: unknown): UriString | undefined =>
-  uriImage(value)?.uri
-
 const subtypeForCollection = (
   collection: string,
 ): ViewRecordSubtype | undefined => {
@@ -202,8 +84,23 @@ const subtypeForCollection = (
 
 type BasicRecordFields = Pick<
   RecordViewBasic,
-  'title' | 'shortDescription' | 'image'
+  'title' | 'shortDescription' | 'image' | 'imageUrl'
 >
+
+/** The source ref and its display URL; the record's AT-URI authority owns any blob. */
+const imageFields = <Image extends ViewImageSource>(
+  uri: AtUriString,
+  image: Image | undefined,
+  templates: ViewImageUrlTemplates,
+): { image?: Image; imageUrl?: UriString } => {
+  if (image === undefined) return {}
+  const owner = validDid(uri.split('/')[2])
+  const imageUrl = buildImageUrl(templates.image, owner, image)
+  return { image, ...(imageUrl === undefined ? {} : { imageUrl }) }
+}
+
+const collectionSource = (record: Record<string, unknown>) =>
+  collectionImage(record.avatar) ?? collectionImage(record.banner)
 
 const limitedTitle = (value: unknown): string | undefined =>
   limitedString(value, MAX_TITLE_BYTES, MAX_TITLE_GRAPHEMES)
@@ -223,13 +120,11 @@ const basicTitleAndDescriptionFields = (
   }
 }
 
-const basicImageField = (image: UriString | undefined): BasicRecordFields => ({
-  ...(image === undefined ? {} : { image }),
-})
-
 const basicFieldsForSubtype = (
+  uri: AtUriString,
   record: Record<string, unknown>,
   subtype: ViewRecordSubtype,
+  templates: ViewImageUrlTemplates,
 ): BasicRecordFields => {
   switch (subtype) {
     case 'activity':
@@ -238,7 +133,7 @@ const basicFieldsForSubtype = (
           record.title,
           record.shortDescription,
         ),
-        ...basicImageField(uriImageString(record.image)),
+        ...imageFields(uri, actorImage(record.image), templates),
       }
     case 'collection':
       return {
@@ -246,9 +141,7 @@ const basicFieldsForSubtype = (
           record.title,
           record.shortDescription,
         ),
-        ...basicImageField(
-          uriImageString(record.avatar) ?? uriImageString(record.banner),
-        ),
+        ...imageFields(uri, collectionSource(record), templates),
       }
     case 'update':
       return {
@@ -256,7 +149,7 @@ const basicFieldsForSubtype = (
           record.title,
           record.shortDescription,
         ),
-        ...basicImageField(basicUpdateImage(record)),
+        ...imageFields(uri, updateImage(record), templates),
       }
     case 'evaluation': {
       const shortDescription = limitedDescription(record.summary)
@@ -279,7 +172,8 @@ const basicFieldsForSubtype = (
 export const buildRecordViewBasic = (
   uri: AtUriString,
   context: ViewRecordContext | undefined,
-  fallbackCid?: string,
+  fallbackCid: string | undefined,
+  templates: ViewImageUrlTemplates,
 ): $Typed<RecordViewBasic> => {
   const cid = validCid(context?.cid) ?? validCid(fallbackCid)
   if (context === undefined) {
@@ -301,7 +195,7 @@ export const buildRecordViewBasic = (
   if (record === undefined || subtype === undefined) return base
   return {
     ...base,
-    ...basicFieldsForSubtype(record, subtype),
+    ...basicFieldsForSubtype(uri, record, subtype, templates),
   }
 }
 
@@ -309,12 +203,13 @@ const buildActivityRecordView = (
   uri: AtUriString,
   context: ViewRecordContext,
   record: Record<string, unknown>,
+  templates: ViewImageUrlTemplates,
 ): $Typed<ActivityRecordView> | undefined => {
   const title = record.title
   if (typeof title !== 'string') return undefined
   const cid = validCid(context.cid)
   const shortDescription = optionalString(record.shortDescription)
-  const image = activityImage(record.image)
+  const image = imageFields(uri, actorImage(record.image), templates)
   const createdAt = validDatetime(record.createdAt)
   const startDate = validDatetime(record.startDate)
   const endDate = validDatetime(record.endDate)
@@ -327,7 +222,7 @@ const buildActivityRecordView = (
     ...(cid === undefined ? {} : { cid }),
     title,
     ...(shortDescription === undefined ? {} : { shortDescription }),
-    ...(image === undefined ? {} : { image }),
+    ...image,
     ...(createdAt === undefined ? {} : { createdAt }),
     ...(startDate === undefined ? {} : { startDate }),
     ...(endDate === undefined ? {} : { endDate }),
@@ -339,13 +234,14 @@ const buildCollectionRecordView = (
   uri: AtUriString,
   context: ViewRecordContext,
   record: Record<string, unknown>,
+  templates: ViewImageUrlTemplates,
 ): $Typed<CollectionRecordView> | undefined => {
   const title = record.title
   if (typeof title !== 'string') return undefined
   const cid = validCid(context.cid)
   const collectionType = optionalString(record.type)
   const shortDescription = optionalString(record.shortDescription)
-  const image = collectionImage(record.avatar) ?? collectionImage(record.banner)
+  const image = imageFields(uri, collectionSource(record), templates)
   const createdAt = validDatetime(record.createdAt)
   const itemCount = Array.isArray(record.items)
     ? record.items.length
@@ -357,7 +253,7 @@ const buildCollectionRecordView = (
     ...(collectionType === undefined ? {} : { collectionType }),
     title,
     ...(shortDescription === undefined ? {} : { shortDescription }),
-    ...(image === undefined ? {} : { image }),
+    ...image,
     ...(createdAt === undefined ? {} : { createdAt }),
     ...(itemCount === undefined ? {} : { itemCount }),
   }
@@ -376,11 +272,12 @@ const buildUpdateRecordView = (
   uri: AtUriString,
   context: ViewRecordContext,
   record: Record<string, unknown>,
+  templates: ViewImageUrlTemplates,
 ): $Typed<UpdateRecordView> => {
   const cid = validCid(context.cid)
   const title = optionalString(record.title)
   const shortDescription = optionalString(record.shortDescription)
-  const image = updateImage(record)
+  const image = imageFields(uri, updateImage(record), templates)
   const createdAt = validDatetime(record.createdAt)
   const target = Array.isArray(record.subjects)
     ? updateTarget(record.subjects[0])
@@ -391,7 +288,7 @@ const buildUpdateRecordView = (
     ...(cid === undefined ? {} : { cid }),
     ...(title === undefined ? {} : { title }),
     ...(shortDescription === undefined ? {} : { shortDescription }),
-    ...(image === undefined ? {} : { image }),
+    ...image,
     ...(createdAt === undefined ? {} : { createdAt }),
     ...(target === undefined ? {} : { target }),
   }
@@ -433,24 +330,25 @@ const buildSharedRecordView = (
   context: ViewRecordContext,
   record: Record<string, unknown>,
   recordViews: ViewRecordViewsConfig,
+  templates: ViewImageUrlTemplates,
 ): ViewRecordView | undefined => {
   if (
     context.collection === 'org.hypercerts.claim.activity' &&
     recordViews.shared.includes('activityRecordView')
   ) {
-    return buildActivityRecordView(uri, context, record)
+    return buildActivityRecordView(uri, context, record, templates)
   }
   if (
     context.collection === 'org.hypercerts.collection' &&
     recordViews.shared.includes('collectionRecordView')
   ) {
-    return buildCollectionRecordView(uri, context, record)
+    return buildCollectionRecordView(uri, context, record, templates)
   }
   if (
     context.collection === 'org.hypercerts.context.attachment' &&
     recordViews.shared.includes('updateRecordView')
   ) {
-    return buildUpdateRecordView(uri, context, record)
+    return buildUpdateRecordView(uri, context, record, templates)
   }
   return undefined
 }
@@ -464,6 +362,7 @@ export const buildRecordView = (
   context: ViewRecordContext | undefined,
   fallbackCid: string | undefined,
   recordViews: ViewRecordViewsConfig,
+  templates: ViewImageUrlTemplates,
   customRecordViews?: readonly ViewCustomRecordViewDefinition[],
   hydrated?: unknown,
 ): ViewRecordView => {
@@ -482,8 +381,9 @@ export const buildRecordView = (
       context,
       context.record,
       recordViews,
+      templates,
     )
     if (sharedView !== undefined) return sharedView
   }
-  return buildRecordViewBasic(uri, context, fallbackCid)
+  return buildRecordViewBasic(uri, context, fallbackCid, templates)
 }
