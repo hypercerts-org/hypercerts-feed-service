@@ -129,4 +129,44 @@ describe('release workflow', () => {
     expect(releaseWorkflow).toContain('push-git-tags: true')
     expect(releaseWorkflow).not.toMatch(/^\s+run: npm publish/m)
   })
+
+  test('publishes org.hypercerts.view.* Lexicons only for unreleased fresh versions, before tagging', () => {
+    expect(releaseWorkflow).toContain('environment: Release')
+    expect(releaseWorkflow).toContain('group: release-publish')
+    expect(releaseWorkflow).toContain('queue: max')
+    expect(releaseWorkflow).toContain('fetch-tags: true')
+    expect(releaseWorkflow).not.toContain('npm run lint:config')
+    const freshnessStep = workflowStep(
+      releaseWorkflow,
+      'Check Lexicon publication freshness',
+    )
+    expect(freshnessStep).toContain('id: lexicon-freshness')
+    expect(freshnessStep).toContain(
+      'run: node scripts/check-release-freshness.mjs',
+    )
+    expect(freshnessStep).toContain('GITHUB_API_URL: ${{ github.api_url }}')
+    expect(freshnessStep).toContain(
+      'GITHUB_REPOSITORY: ${{ github.repository }}',
+    )
+    expect(
+      workflowStep(releaseWorkflow, 'Publish org.hypercerts.view.* Lexicons'),
+    ).toBe(`      - name: Publish org.hypercerts.view.* Lexicons
+        # Skipped for released versions or when a newer release exists.
+        if: steps.preflight.outputs.publish == 'true' && steps.lexicon-freshness.outputs.fresh == 'true'
+        env:
+          HYPERCERTS_VIEW_LEXICON_APP_PASSWORD: \${{ secrets.HYPERCERTS_VIEW_LEXICON_APP_PASSWORD }}
+        run: node scripts/publish-lexicons.mjs publish
+
+      # The package is private, so Changesets emits a tag-only release and does
+      # not run npm publish. This action creates the tag and GitHub Release.`)
+    const positions = [
+      'run: npm run build',
+      'name: Check existing tag and GitHub Release',
+      'name: Check Lexicon publication freshness',
+      'name: Publish org.hypercerts.view.* Lexicons',
+      'name: Create tag and GitHub Release',
+    ].map((marker) => releaseWorkflow.indexOf(marker))
+    expect(positions).not.toContain(-1)
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
+  })
 })

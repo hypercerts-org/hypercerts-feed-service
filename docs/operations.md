@@ -24,7 +24,7 @@ For local development, copy `.env.example` to `.env`. For deployment, copy its v
 | `TRUSTED_QUALITY_LABELER_DIDS`   |       no |     empty | Comma-separated labeler DIDs trusted for current HappyView quality-label rows          |
 | `MAEARTH_FEED_ENABLED`           |       no |   `false` | `true` registers the experimental MaEarth feed; unset or `false` leaves it off         |
 
-`MAEARTH_FEED_ENABLED` gates only the legacy MaEarth feed; the `certified-network` and `following-activity` view feeds are always registered. The shared `org.hypercerts.view.*` Lexicons are published when the views service goes live, with no beta namespace.
+`MAEARTH_FEED_ENABLED` gates only the legacy MaEarth feed; the `certified-network` and `following-activity` view feeds are always registered. The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow from the `Release` environment, with no beta namespace; see [Publishing `org.hypercerts.view.*` Lexicons](RELEASING.md#publishing-orghypercertsview-lexicons).
 
 For example, set `SERVICE_DID=did:web:dev.feed.hypercerts.dev` only when `https://dev.feed.hypercerts.dev` routes to this service; clients can discover its XRPC endpoint using `did:web:dev.feed.hypercerts.dev#hypercerts_feed`. This service does not publish a signing key: it verifies callers using their own DID documents. The DID service entry is for discovery and does not change JWT audience validation.
 
@@ -43,6 +43,10 @@ Example operator setup. Run it while connected to the `happyview` database (for 
 The service has no migrations or feed tables of its own. It only reads HappyView's `happyview_records`, `happyview_labels`, and `happyview_record_refs` tables; it does not write them, create indexes, or apply migrations. `/ready` checks that the database can be reached, PostgreSQL 16 can safely validate JSON and timestamp text, and the session is read-only. It does not check HappyView tables, labeler subscription health, label completeness, or ingestion freshness. See [`docs/database-contract.md`](database-contract.md) for the runtime schema contract.
 
 Before cutover, grant the service read-only access to all runtime tables listed in [`docs/database-contract.md`](database-contract.md) (`happyview_records`, `happyview_labels`, and `happyview_record_refs`), confirm that trusted labeler subscriptions are configured, and verify the record collections needed by this service are being stored. `happyview_record_refs` is required for `following-activity` engagement counts in the shared `org.hypercerts.view.defs#engagementView`; without its projection those counts are absent or undercounted, and the service performs no ref extraction or backfill. A present label row proves only that HappyView currently projects that label; it does not prove that every label was ingested.
+
+## Lexicon publication
+
+The Release workflow publishes changed `org.hypercerts.view.*` Lexicons to the Hypercerts authority repo (`did:plc:s4puetfspot742ai7y4otuel` on `lionsmane.us-east.host.bsky.network`) after exact-commit validation. It needs the one-time Cloudflare TXT record `_lexicon.view.hypercerts.org` with value `did=did:plc:s4puetfspot742ai7y4otuel` in the `hypercerts.org` zone and the `HYPERCERTS_VIEW_LEXICON_APP_PASSWORD` secret in the `Release` environment. It verifies the TXT answer on the zone's authoritative nameservers, writes changed records in one atomic `applyWrites` commit guarded by `swapCommit`, verifies every owned record read-back with `getRecord`, and never deletes records. A shared concurrency group serializes releases while retaining pending releases, and publication is skipped when a newer stable release tag or `main` package version exists. See [`docs/RELEASING.md`](RELEASING.md#publishing-orghypercertsview-lexicons).
 
 ## Deployment
 

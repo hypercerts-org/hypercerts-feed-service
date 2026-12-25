@@ -55,11 +55,16 @@ const hydratedFeed = new HydratedFeedRouter(
 )
 const viewRegistry = createRegisteredViewRegistry(database, {
   trustedQualityLabelerDids: config.trustedQualityLabelerDids,
+  metrics,
 })
 const viewActors = new PostgresViewActorReader(database)
 const viewRecords = new PostgresViewRecordReader(database)
 const viewSkeleton = new ViewFeedSkeletonService()
-const viewHydrated = new ViewHydratedFeedService(viewActors, viewRecords)
+const viewHydrated = new ViewHydratedFeedService(
+  viewActors,
+  viewRecords,
+  logger,
+)
 const auth = createConfiguredServiceAuth(config)
 const app = createApp(
   database,

@@ -16,11 +16,11 @@ Use this skill to build a client for, test, or debug the Hypercerts Feed Service
 | Staging     | `https://dev.feed.hypercerts.dev`  |
 | Test        | `https://test.feed.hypercerts.dev` |
 
-`GET /health` only shows the process is alive. The legacy MaEarth feed (`org.hypercerts.feed.defs#maearthFeed`) is experimental and must be enabled per deployment with `MAEARTH_FEED_ENABLED=true`. If a host returns `UnsupportedFeed` for that legacy feed, it is off there or the change has not been redeployed. The `certified-network` and `following-activity` view feeds are registered by default and are not gated by that flag. The shared `org.hypercerts.view.*` Lexicons are published when the views service goes live, with no beta namespace.
+`GET /health` only shows the process is alive. The legacy MaEarth feed (`org.hypercerts.feed.defs#maearthFeed`) is experimental and must be enabled per deployment with `MAEARTH_FEED_ENABLED=true`. If a host returns `UnsupportedFeed` for that legacy feed, it is off there or the change has not been redeployed. The `certified-network` and `following-activity` view feeds are registered by default and are not gated by that flag. The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow (see `docs/RELEASING.md`), with no beta namespace.
 
 ## View procedures (`org.hypercerts.view.*`)
 
-The shared `org.hypercerts.view.*` Lexicons are published when the views service goes live, with no beta namespace.
+The shared `org.hypercerts.view.*` Lexicons are published by the Release workflow (see `docs/RELEASING.md`), with no beta namespace.
 
 ```text
 POST /xrpc/org.hypercerts.view.getFeed           # itemView/groupView rows + actors + records
@@ -227,5 +227,5 @@ With a valid token the verified issuer is the viewer: legacy callers may omit `p
 2. Page to the end. For legacy MaEarth, `createdAt` values should never increase. For view feeds, `groupView` rows count once toward `limit` and no group is split across pages. Records can change while you page, so a duplicate subject is a bug only if it repeats when the data is not changing.
 3. Call `GET /xrpc/org.hypercerts.view.describeViews` without auth; it must return `certified-network` and `following-activity` in registration order with `paramsType` and `recordTypes` values. Any unknown or retired view id should return `400 UnsupportedFeed`.
 4. Filter by one kind. Only that kind should come back, and `kinds: ["bogus"]` should return `422`.
-5. In the repository after `npm run build`, run the sandbox smoke against a disposable PostgreSQL 16+ database: `SMOKE_DATABASE_URL='postgresql://...' npm run smoke:views`. It creates minimal HappyView tables if absent, seeds synthetic records, boots the built service, exercises `describeViews`, both view `getFeed`/`getFeedSkeleton` endpoints, grouping including scan-budget fallback, typed/engagement views, cursors, and error statuses over HTTP, then cleans seeded rows. Never point it at a shared, staging, or production database.
+5. In the repository after `npm run build`, run the sandbox smoke against a disposable PostgreSQL 16+ database: `SMOKE_DATABASE_URL='postgresql://...' npm run smoke:views`. `SMOKE_DATABASE_URL` is required and `DATABASE_URL` is intentionally ignored because the smoke test creates tables and inserts synthetic rows. It creates minimal HappyView tables if absent, seeds synthetic records, boots the built service, exercises `describeViews`, both view `getFeed`/`getFeedSkeleton` endpoints, grouping including scan-budget fallback, typed/engagement views, cursors, and error statuses over HTTP, then cleans seeded rows. Never point it at a shared, staging, or production database.
 6. To measure speed, note the time on your own machine when you write the record, from an account the viewer follows. Poll `getFeed` every 1–2 seconds and compare that time with when the record first appears. Don't rely on the record key, which doesn't always contain a timestamp. On 2026-11-10, new reposts appeared in about 2 seconds on dev and 3 seconds on production.
